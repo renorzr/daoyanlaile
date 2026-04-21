@@ -1,0 +1,165 @@
+export type TaskType = "image" | "video" | "script";
+
+export type TaskStatus = "pending" | "running" | "done" | "failed";
+
+export type TaskInput = Record<string, unknown>;
+
+export type Asset = {
+  id: string;
+  taskId?: string;
+  url: string;
+  status: TaskStatus;
+  progress: number;
+  kind?: "reference" | "generated";
+  shotImageType?: "reference" | "first_frame" | "last_frame";
+};
+
+export type Task = {
+  id: string;
+  projectId: string;
+  type: TaskType;
+  status: TaskStatus;
+  progress: number;
+  message?: string;
+  input: TaskInput;
+  output?: Record<string, unknown>;
+  error?: string;
+  provider?: "openai" | "gemini" | "kling";
+  providerModel?: string;
+  providerBaseUrl?: string;
+  providerTaskId?: string;
+  providerStatus?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type ProjectMeta = {
+  id: string;
+  code: string;
+  name: string;
+  dbPath: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type Character = {
+  id: number;
+  name: string;
+  desc: string;
+  img?: string;
+  referenceImages?: Asset[];
+  selectedReferenceImageId?: string;
+  propIds?: number[];
+};
+
+export type Scene = {
+  id: number;
+  name?: string;
+  desc: string;
+  img?: string;
+  referenceImages?: Asset[];
+  selectedReferenceImageId?: string;
+  characterIds?: number[];
+  propIds?: number[];
+};
+
+export type Prop = {
+  id: number;
+  name: string;
+  desc: string;
+  img?: string;
+  referenceImages?: Asset[];
+  selectedReferenceImageId?: string;
+};
+
+export type ShotDraft = {
+  id: number;
+  description: string;
+  dialogue: string;
+  camera: string;
+  referenceFrameDescription?: string;
+  firstFrameDescription?: string;
+  lastFrameDescription?: string;
+  sceneId: number;
+  characterIds: number[];
+  propIds: number[];
+};
+
+export type ScriptAnalysisResult = {
+  characters: Character[];
+  scenes: Scene[];
+  props: Prop[];
+  shots: ShotDraft[];
+};
+
+export type RoughScriptAnalysisResult = {
+  characters: Character[];
+  scenes: Scene[];
+  props: Prop[];
+};
+
+export type ProjectShot = {
+  id: number;
+  description: string;
+  dialogue: string;
+  camera: string;
+  referenceFrameDescription: string;
+  firstFrameDescription: string;
+  lastFrameDescription: string;
+  sceneId: number;
+  characterIds: number[];
+  propIds: number[];
+  images: Asset[];
+  videos: Asset[];
+  selectedImageId?: string;
+  selectedReferenceImageId?: string;
+  selectedVideoId?: string;
+  videoReferenceImageIds: string[];
+  selectedFirstFrameImageId?: string;
+  selectedLastFrameImageId?: string;
+  videoMode: "std" | "pro";
+  videoDuration: string;
+  videoAspectRatio: "16:9" | "9:16" | "1:1";
+  videoSound: "on" | "off";
+  videoPrompt: string;
+};
+
+export type ProjectState = {
+  scriptText: string;
+  styleGuide: string;
+  characters: Character[];
+  scenes: Scene[];
+  props: Prop[];
+  shots: ProjectShot[];
+};
+
+export type ImageJobInput = {
+  projectCode?: string;
+  styleGuide?: string;
+  shotText: string;
+  scene: string;
+  characters: string[];
+  props: string[];
+  referenceImages?: Array<{
+    imageUrl: string;
+    mimeType?: string;
+    role: "scene" | "character" | "prop";
+    name?: string;
+    desc?: string;
+  }>;
+};
+
+export type VideoJobInput = {
+  projectCode?: string;
+  prompt: string;
+  styleGuide?: string;
+  mode?: "std" | "pro";
+  duration?: string;
+  aspectRatio?: "16:9" | "9:16" | "1:1";
+  sound?: "on" | "off";
+  imageList?: Array<{
+    imageUrl: string;
+    role: "reference" | "first_frame" | "end_frame";
+    name?: string;
+  }>;
+};

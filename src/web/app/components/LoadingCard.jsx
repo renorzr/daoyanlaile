@@ -1,0 +1,21 @@
+export default function LoadingCard({ asset, mediaType }) {
+  const isFailed = asset.status === "failed";
+
+  return (
+    <div className="flex h-40 w-full flex-col items-center justify-center gap-3 bg-gray-100 px-4 text-center text-sm text-gray-600">
+      <div
+        className={`h-8 w-8 rounded-full border-4 border-gray-300 ${
+          isFailed ? "border-t-red-500" : "animate-spin border-t-black"
+        }`}
+      />
+      <div>{isFailed ? `${mediaType}生成失败` : `正在生成${mediaType === "image" ? "图片" : "视频"}`}</div>
+      <div className="w-full rounded-full bg-gray-200">
+        <div
+          className={`h-2 rounded-full ${isFailed ? "bg-red-500" : "bg-black"}`}
+          style={{ width: `${Math.max(8, Math.round((asset.progress ?? 0) * 100))}%` }}
+        />
+      </div>
+      <div className="text-xs text-gray-500">进度 {Math.round((asset.progress ?? 0) * 100)}%</div>
+    </div>
+  );
+}
