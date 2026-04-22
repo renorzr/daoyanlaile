@@ -80,6 +80,7 @@ export const env = {
   s3PublicBaseUrl: readOptionalString("S3_PUBLIC_BASE_URL", ""),
   s3ForcePathStyle: readBoolean("S3_FORCE_PATH_STYLE", false),
   s3Prefix: readString("S3_PREFIX", "short-drama"),
+  s3SignedUrlExpiresSeconds: readNumber("S3_SIGNED_URL_EXPIRES_SECONDS", 86400),
 };
 
 export function assertProviderEnv(name: string, value: string | undefined) {

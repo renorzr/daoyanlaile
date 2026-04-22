@@ -110,6 +110,7 @@ export default function ImagePanel({ shot, scene, characters, props, onPreviewIm
           onGenerate={() => generate(shot.id, "first_frame")}
           onPreviewPrompt={() => handlePreviewPrompt("first_frame")}
           onSelect={(assetId) => selectShotImageAsset(shot.id, "first_frame", assetId)}
+          onClearSelection={() => selectShotImageAsset(shot.id, "first_frame", undefined)}
           onDelete={(assetId) => remove(shot.id, assetId)}
           onPreviewImage={onPreviewImage}
           subtitle={[...characters.map((character) => character.name), ...props.map((prop) => prop.name)].join(" / ")}
@@ -124,6 +125,7 @@ export default function ImagePanel({ shot, scene, characters, props, onPreviewIm
           onGenerate={() => generate(shot.id, "last_frame")}
           onPreviewPrompt={() => handlePreviewPrompt("last_frame")}
           onSelect={(assetId) => selectShotImageAsset(shot.id, "last_frame", assetId)}
+          onClearSelection={() => selectShotImageAsset(shot.id, "last_frame", undefined)}
           onDelete={(assetId) => remove(shot.id, assetId)}
           onPreviewImage={onPreviewImage}
           subtitle={[...characters.map((character) => character.name), ...props.map((prop) => prop.name)].join(" / ")}
@@ -149,6 +151,7 @@ function ShotImageSection({
   onGenerate,
   onPreviewPrompt,
   onSelect,
+  onClearSelection,
   onDelete,
   onPreviewImage,
   subtitle,
@@ -162,6 +165,11 @@ function ShotImageSection({
           <div className="mt-1 text-sm text-gray-500">{description || "请先生成该类画面。"}</div>
         </div>
         <div className="flex items-center gap-2">
+          {onClearSelection ? (
+            <button type="button" className="rounded border px-3 py-2 text-sm text-gray-700" onClick={onClearSelection}>
+              不应用
+            </button>
+          ) : null}
           <button type="button" className="rounded border px-3 py-2 text-sm text-gray-700" onClick={onPreviewPrompt}>
             预览提示词
           </button>

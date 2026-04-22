@@ -5,32 +5,48 @@ import CharacterList from "../components/entity/CharacterList.jsx";
 import PropList from "../components/entity/PropList.jsx";
 import ShotDetail from "../components/storyboard/ShotDetail.jsx";
 
-export default function StoryboardPage({ onPreviewImage }) {
+export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShotId, onNavigate }) {
   const scenes = useStoryboardStore((state) => state.scenes);
   const shots = useStoryboardStore((state) => state.shots);
   const characters = useStoryboardStore((state) => state.characters);
   const props = useStoryboardStore((state) => state.props);
   const generateSceneShots = useStoryboardStore((state) => state.generateSceneShots);
+  const addShot = useStoryboardStore((state) => state.addShot);
+  const moveShotUp = useStoryboardStore((state) => state.moveShotUp);
+  const moveShotDown = useStoryboardStore((state) => state.moveShotDown);
+  const removeShot = useStoryboardStore((state) => state.removeShot);
 
-  const [selectedSceneId, setSelectedSceneId] = useState(scenes[0]?.id);
-  const [selectedShotId, setSelectedShotId] = useState(undefined);
   const [isGenerating, setIsGenerating] = useState(false);
+  const selectedSceneId = Number(routeSceneId);
+  const selectedShotId = Number(routeShotId);
 
   useEffect(() => {
-    if (!scenes.some((scene) => scene.id === selectedSceneId)) {
-      setSelectedSceneId(scenes[0]?.id);
+    if (!scenes.length) {
+      return;
     }
-  }, [scenes, selectedSceneId]);
+
+    const validScene = scenes.find((scene) => scene.id === selectedSceneId) ?? scenes[0];
+    if (!validScene) {
+      return;
+    }
+
+    const sceneShots = shots
+      .filter((shot) => shot.sceneId === validScene.id)
+      .sort((a, b) => (a.order ?? a.id) - (b.order ?? b.id));
+    const validShot = sceneShots.find((shot) => shot.id === selectedShotId) ?? sceneShots[0];
+
+    if (validScene.id !== selectedSceneId || (validShot?.id ?? undefined) !== (Number.isFinite(selectedShotId) ? selectedShotId : undefined)) {
+      onNavigate(String(validScene.id), validShot ? String(validShot.id) : undefined);
+    }
+  }, [onNavigate, scenes, selectedSceneId, selectedShotId, shots]);
 
   const selectedScene = scenes.find((scene) => scene.id === selectedSceneId) ?? scenes[0];
-  const sceneShots = shots.filter((shot) => shot.sceneId === selectedScene?.id);
+  const sceneShots = shots
+    .filter((shot) => shot.sceneId === selectedScene?.id)
+    .sort((a, b) => (a.order ?? a.id) - (b.order ?? b.id));
   const selectedShot = sceneShots.find((shot) => shot.id === selectedShotId) ?? sceneShots[0];
   const relatedCharacters = characters.filter((item) => selectedScene?.characterIds?.includes(item.id));
   const relatedProps = props.filter((item) => selectedScene?.propIds?.includes(item.id));
-
-  useEffect(() => {
-    setSelectedShotId(sceneShots[0]?.id);
-  }, [selectedSceneId, shots]);
 
   async function handleGenerateSceneShots() {
     if (!selectedScene?.id) {
@@ -60,7 +76,12 @@ export default function StoryboardPage({ onPreviewImage }) {
               <button
                 key={scene.id}
                 type="button"
-                onClick={() => setSelectedSceneId(scene.id)}
+                onClick={() => {
+                  const firstShot = shots
+                    .filter((shot) => shot.sceneId === scene.id)
+                    .sort((a, b) => (a.order ?? a.id) - (b.order ?? b.id))[0];
+                  onNavigate(String(scene.id), firstShot?.id ? String(firstShot.id) : undefined);
+                }}
                 className={`block w-full rounded p-3 text-left ${selectedScene?.id === scene.id ? "bg-black text-white" : "bg-gray-100"}`}
               >
                 <div className="text-sm font-semibold">场景 {index + 1}</div>
@@ -89,6 +110,16 @@ export default function StoryboardPage({ onPreviewImage }) {
                 >
                   {isGenerating ? "生成中..." : sceneShots.length > 0 ? "重新生成该场景分镜" : "生成该场景分镜"}
                 </button>
+                <button
+                  type="button"
+                  className="rounded border px-3 py-2 text-sm"
+                  onClick={() => {
+                    const id = addShot(selectedScene.id);
+                    onNavigate(String(selectedScene.id), String(id));
+                  }}
+                >
+                  新增分镜
+                </button>
               </div>
               <CharacterList characters={relatedCharacters} onPreviewImage={onPreviewImage} />
               <div className="mt-4">
@@ -104,11 +135,33 @@ export default function StoryboardPage({ onPreviewImage }) {
                     <button
                       key={shot.id}
                       type="button"
-                      onClick={() => setSelectedShotId(shot.id)}
+                      onClick={() => onNavigate(String(selectedScene.id), String(shot.id))}
                       className={`min-w-56 rounded p-3 text-left ${selectedShot?.id === shot.id ? "bg-black text-white" : "bg-gray-100"}`}
                     >
                       <div className="text-sm font-semibold">分镜 {index + 1}</div>
                       <div className="mt-1 line-clamp-2 text-xs opacity-80">{shot.description}</div>
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          className="rounded border px-2 py-1 text-[11px]"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            moveShotUp(shot.id);
+                          }}
+                        >
+                          上移
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded border px-2 py-1 text-[11px]"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            moveShotDown(shot.id);
+                          }}
+                        >
+                          下移
+                        </button>
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -119,7 +172,19 @@ export default function StoryboardPage({ onPreviewImage }) {
               )}
             </section>
 
-            {selectedShot ? <ShotDetail shot={selectedShot} shots={sceneShots} onPreviewImage={onPreviewImage} /> : null}
+            {selectedShot ? (
+              <ShotDetail
+                shot={selectedShot}
+                shots={sceneShots}
+                onPreviewImage={onPreviewImage}
+                onDeleteShot={() => {
+                  const currentIndex = sceneShots.findIndex((item) => item.id === selectedShot.id);
+                  const fallbackShot = sceneShots[currentIndex + 1] ?? sceneShots[currentIndex - 1];
+                  removeShot(selectedShot.id);
+                  onNavigate(String(selectedScene.id), fallbackShot?.id ? String(fallbackShot.id) : undefined);
+                }}
+              />
+            ) : null}
           </div>
         ) : null}
       </div>

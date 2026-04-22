@@ -1,21 +1,12 @@
 import type { FastifyInstance } from "fastify";
 
-import { touchProject } from "../db/projectsIndex.js";
+import { createPendingGenerationTask } from "../services/generationTask.js";
 import { buildVideoPrompt } from "../services/videoPrompt.js";
+import { buildShotVideoJobInput } from "../services/shotGeneration.js";
 import { enqueueVideoTask } from "../services/taskService.js";
 
 type GenerateVideoBody = {
-  prompt?: string;
-  styleGuide?: string;
-  mode?: "std" | "pro";
-  duration?: string;
-  aspectRatio?: "16:9" | "9:16" | "1:1";
-  sound?: "on" | "off";
-  imageList?: Array<{
-    imageUrl?: string;
-    role?: "reference" | "first_frame" | "end_frame";
-    name?: string;
-  }>;
+  shotId?: number;
 };
 
 type VideoQuery = {
@@ -23,30 +14,22 @@ type VideoQuery = {
 };
 
 export async function registerVideoRoutes(app: FastifyInstance) {
-  function normalizeInput(body: GenerateVideoBody = {}) {
-    const { prompt, styleGuide, mode, duration, aspectRatio, sound, imageList } = body;
+  function normalizePreviewInput(body: GenerateVideoBody = {}) {
+    const shotId = Number(body.shotId);
 
-    if (!prompt) {
+    if (!Number.isFinite(shotId)) {
       return undefined;
     }
 
     return {
-      prompt,
-      styleGuide,
-      mode,
-      duration,
-      aspectRatio,
-      sound,
-      imageList: Array.isArray(imageList)
-        ? imageList
-            .filter((item) => item?.imageUrl && item?.role)
-            .map((item) => ({
-              imageUrl: String(item.imageUrl),
-              role: item.role as "reference" | "first_frame" | "end_frame",
-              name: item.name ? String(item.name) : undefined,
-            }))
-        : undefined,
+      shotId,
     };
+  }
+
+  function sendRouteError(reply: { code: (statusCode: number) => { send: (body: { error: string }) => unknown } }, error: unknown) {
+    const message = error instanceof Error ? error.message : "Invalid request";
+    const statusCode = message.endsWith("not found") ? 404 : 400;
+    return reply.code(statusCode).send({ error: message });
   }
 
   app.post<{ Querystring: VideoQuery; Body: GenerateVideoBody }>("/api/generate-video", async (request, reply) => {
@@ -54,43 +37,62 @@ export async function registerVideoRoutes(app: FastifyInstance) {
     if (!projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const input = normalizeInput(request.body ?? {});
+    const input = normalizePreviewInput(request.body ?? {});
 
     if (!input) {
       return reply.code(400).send({
-        error: "prompt is required",
+        error: "shotId is required",
       });
     }
 
-    touchProject(projectId);
-    const taskId = await enqueueVideoTask(projectId, input);
-    return reply.code(202).send({ taskId });
+    try {
+      const jobInput = await buildShotVideoJobInput(projectId, input.shotId);
+      const result = await createPendingGenerationTask({
+        projectId,
+        entityType: "shot",
+        entityId: input.shotId,
+        assetType: "generated_video",
+        asset: {
+          status: "pending",
+          progress: 0,
+        },
+        enqueue: (assetId) => enqueueVideoTask(projectId, jobInput, assetId),
+      });
+      return reply.code(202).send(result);
+    } catch (error) {
+      return sendRouteError(reply, error);
+    }
   });
 
   app.post<{ Querystring: VideoQuery; Body: GenerateVideoBody }>("/api/preview-video-prompt", async (request, reply) => {
     if (!request.query.projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const input = normalizeInput(request.body ?? {});
+    const input = normalizePreviewInput(request.body ?? {});
 
     if (!input) {
-      return reply.code(400).send({ error: "prompt is required" });
+      return reply.code(400).send({ error: "shotId is required" });
     }
 
-    const referenceImages = (input.imageList ?? []).filter((item) => item.role === "reference");
-    const firstFrame = (input.imageList ?? []).find((item) => item.role === "first_frame");
-    const lastFrame = (input.imageList ?? []).find((item) => item.role === "end_frame");
+    try {
+      const jobInput = await buildShotVideoJobInput(request.query.projectId, input.shotId);
+      const referenceImages = (jobInput.imageList ?? []).filter((item) => item.role === "reference");
+      const firstFrame = (jobInput.imageList ?? []).find((item) => item.role === "first_frame");
+      const lastFrame = (jobInput.imageList ?? []).find((item) => item.role === "end_frame");
 
-    return reply.send({
-      prompt: buildVideoPrompt(input),
-      styleGuide: input.styleGuide ?? "",
-      mode: input.mode ?? "std",
-      duration: input.duration ?? "5",
-      aspectRatio: input.aspectRatio ?? "16:9",
-      sound: input.sound ?? "off",
-      referenceImages,
-      firstFrame,
-      lastFrame,
-    });
+      return reply.send({
+        prompt: buildVideoPrompt(jobInput),
+        styleGuide: jobInput.styleGuide ?? "",
+        mode: jobInput.mode ?? "std",
+        duration: jobInput.duration ?? "5",
+        aspectRatio: jobInput.aspectRatio ?? "16:9",
+        sound: jobInput.sound ?? "off",
+        referenceImages,
+        firstFrame,
+        lastFrame,
+      });
+    } catch (error) {
+      return sendRouteError(reply, error);
+    }
   });
 }

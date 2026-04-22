@@ -12,10 +12,12 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
   const remove = useStoryboardStore((state) => state.removeVideoAsset);
   const select = useStoryboardStore((state) => state.selectVideoAsset);
   const updateVideoOptions = useStoryboardStore((state) => state.updateVideoOptions);
+  const commitVideoOptions = useStoryboardStore((state) => state.commitVideoOptions);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewState, setPreviewState] = useState({ data: null, error: "" });
   const menuRef = useRef(null);
+  const [videoPromptDraft, setVideoPromptDraft] = useState(shot.videoPrompt ?? "");
 
   const disabled = isGenerating(shot.videos) || !(shot.videoPrompt ?? "").trim();
   const sceneReferenceAssets = (scene?.referenceImages ?? []).filter((asset) => asset.id === scene?.selectedReferenceImageId);
@@ -36,10 +38,12 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
     ...propReferenceAssets,
     ...(selectedReferenceImage?.url ? [selectedReferenceImage] : []),
   ];
-  const generationIssue =
-    !selectedReferenceImage?.url || !selectedFirstFrameImage?.url || !selectedLastFrameImage?.url
-      ? "生成视频前，必须先应用该分镜的参考图、首帧和尾帧。"
-      : "";
+  const generationIssue = !selectedReferenceImage?.url ? "生成视频前，必须先应用该分镜的参考图。" : "";
+  const tailFrameHint = !selectedFirstFrameImage?.url && selectedLastFrameImage?.url ? "当前仅设置了尾帧。由于没有首帧，生成视频时不会传入尾帧。" : "";
+
+  useEffect(() => {
+    setVideoPromptDraft(shot.videoPrompt ?? "");
+  }, [shot.id, shot.videoPrompt]);
 
   useEffect(() => {
     if (!isMenuOpen) {
@@ -77,7 +81,7 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
         <div>
           <h3 className="font-semibold">视频</h3>
           <div className="text-sm text-gray-500">
-            {`基于 OmniVideo 生成视频，可选多张参考图、首帧和尾帧，当前场景：${scene?.desc ?? "未设置"}`}
+            {`基于 OmniVideo 生成视频，分镜参考图必需，首帧和尾帧可选，当前场景：${scene?.desc ?? "未设置"}`}
           </div>
           <div className="mt-1 text-xs text-amber-600">
             {"参考图会先进入 image_list，然后才是首帧和尾帧。提示词中的 <<<image_1>>>、<<<image_2>>> 会按参考图顺序依次对应。"}
@@ -118,8 +122,12 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
         <div className="mb-1 text-sm font-medium">视频提示词</div>
         <textarea
           className="min-h-28 w-full rounded border p-3 text-sm"
-          value={shot.videoPrompt ?? ""}
-          onChange={(event) => updateVideoOptions(shot.id, { videoPrompt: event.target.value })}
+          value={videoPromptDraft}
+          onChange={(event) => setVideoPromptDraft(event.target.value)}
+          onBlur={() => {
+            updateVideoOptions(shot.id, { videoPrompt: videoPromptDraft });
+            commitVideoOptions(shot.id, { videoPrompt: videoPromptDraft });
+          }}
           placeholder={"例如：让<<<image_1>>>中的人物向镜头挥手"}
         />
         <div className="mt-2 grid gap-2 lg:grid-cols-4">
@@ -140,6 +148,7 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
         </div>
       </div>
       {generationIssue ? <div className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-700">{generationIssue}</div> : null}
+      {tailFrameHint ? <div className="mb-4 rounded bg-blue-50 p-3 text-sm text-blue-700">{tailFrameHint}</div> : null}
 
       <div className="mb-4 grid gap-3 lg:grid-cols-4">
         <label className="text-sm">
@@ -147,7 +156,10 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
           <select
             className="w-full rounded border px-2 py-2"
             value={shot.videoMode ?? "std"}
-            onChange={(event) => updateVideoOptions(shot.id, { videoMode: event.target.value })}
+            onChange={(event) => {
+              updateVideoOptions(shot.id, { videoMode: event.target.value });
+              commitVideoOptions(shot.id, { videoMode: event.target.value });
+            }}
           >
             <option value="std">std</option>
             <option value="pro">pro</option>
@@ -158,7 +170,10 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
           <select
             className="w-full rounded border px-2 py-2"
             value={shot.videoDuration ?? "5"}
-            onChange={(event) => updateVideoOptions(shot.id, { videoDuration: event.target.value })}
+            onChange={(event) => {
+              updateVideoOptions(shot.id, { videoDuration: event.target.value });
+              commitVideoOptions(shot.id, { videoDuration: event.target.value });
+            }}
           >
             {Array.from({ length: 13 }, (_, index) => String(index + 3)).map((value) => (
               <option key={value} value={value}>
@@ -172,7 +187,10 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
           <select
             className="w-full rounded border px-2 py-2"
             value={shot.videoAspectRatio ?? "16:9"}
-            onChange={(event) => updateVideoOptions(shot.id, { videoAspectRatio: event.target.value })}
+            onChange={(event) => {
+              updateVideoOptions(shot.id, { videoAspectRatio: event.target.value });
+              commitVideoOptions(shot.id, { videoAspectRatio: event.target.value });
+            }}
           >
             <option value="16:9">16:9</option>
             <option value="9:16">9:16</option>
@@ -184,7 +202,10 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
           <select
             className="w-full rounded border px-2 py-2"
             value={shot.videoSound ?? "off"}
-            onChange={(event) => updateVideoOptions(shot.id, { videoSound: event.target.value })}
+            onChange={(event) => {
+              updateVideoOptions(shot.id, { videoSound: event.target.value });
+              commitVideoOptions(shot.id, { videoSound: event.target.value });
+            }}
           >
             <option value="off">off</option>
             <option value="on">on</option>

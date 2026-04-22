@@ -73,6 +73,7 @@ export class GeminiImageProvider implements ImageProvider {
     return {
       mode: "immediate",
       url: saved.publicUrl,
+      storageKey: saved.storageKey,
       raw: response,
     };
   }

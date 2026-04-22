@@ -40,6 +40,7 @@ export class OpenAIImageProvider implements ImageProvider {
       return {
         mode: "immediate",
         url: saved.publicUrl,
+        storageKey: saved.storageKey,
         raw: response,
       };
     }
@@ -50,6 +51,7 @@ export class OpenAIImageProvider implements ImageProvider {
       return {
         mode: "immediate",
         url: saved.publicUrl,
+        storageKey: saved.storageKey,
         raw: response,
       };
     }

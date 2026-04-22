@@ -53,6 +53,7 @@ function setProjectScenes(projectId: string, scriptText: string, scenes: Scene[]
       id: scene.id,
       name: scene.name,
       desc: scene.desc,
+      environmentDesc: scene.environmentDesc,
       img: scene.img,
       referenceImages: [],
       selectedReferenceImageId: undefined,
@@ -73,17 +74,20 @@ export async function startScriptAnalysisTask(projectId: string, script: string)
       markTaskProgress(projectId, taskId, 0.1, "正在粗拆解剧本");
       const rough = await scriptProvider.analyzeScriptRough(script);
 
-      markTaskProgress(projectId, taskId, 0.3, "正在入库道具");
-      setProjectProps(projectId, script, rough.props);
+      markTaskProgress(projectId, taskId, 0.25, "正在细化道具设定");
+      const props = await scriptProvider.analyzePropsDetailed(script, rough.props, rough.characters, rough.scenes);
 
-      markTaskProgress(projectId, taskId, 0.45, "正在分析人物与道具关系");
-      const characters = await scriptProvider.analyzeCharacters(script, rough.characters, rough.props);
+      markTaskProgress(projectId, taskId, 0.4, "正在入库道具");
+      setProjectProps(projectId, script, props);
 
-      markTaskProgress(projectId, taskId, 0.65, "正在入库人物");
+      markTaskProgress(projectId, taskId, 0.55, "正在分析人物与道具关系");
+      const characters = await scriptProvider.analyzeCharacters(script, rough.characters, props);
+
+      markTaskProgress(projectId, taskId, 0.7, "正在入库人物");
       setProjectCharacters(projectId, script, characters);
 
-      markTaskProgress(projectId, taskId, 0.8, "正在分析场景与实体关系");
-      const scenes = await scriptProvider.analyzeScenes(script, rough.scenes, characters, rough.props);
+      markTaskProgress(projectId, taskId, 0.85, "正在分析场景与实体关系");
+      const scenes = await scriptProvider.analyzeScenes(script, rough.scenes, characters, props);
 
       markTaskProgress(projectId, taskId, 0.95, "正在入库场景");
       setProjectScenes(projectId, script, scenes);

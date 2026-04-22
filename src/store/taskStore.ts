@@ -12,12 +12,14 @@ export function createTask(params: {
   projectId: string;
   type: TaskType;
   input: Record<string, unknown>;
+  assetId?: string;
 }) {
   const now = Date.now();
   const task: Task = {
     id: params.id,
     projectId: params.projectId,
     type: params.type,
+    assetId: params.assetId,
     input: params.input,
     status: "pending",
     progress: 0,

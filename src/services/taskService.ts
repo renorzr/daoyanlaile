@@ -1,5 +1,8 @@
 import type { ImageJobInput, TaskType, VideoJobInput } from "../types.js";
+import { getProjectById } from "../db/projectsIndex.js";
 import { imageQueue, videoQueue } from "../queue/index.js";
+import { KlingVideoProvider } from "../providers/kling/videoProvider.js";
+import { selectEntityReferenceAssetIfUnset, updateProjectAsset } from "../store/projectStore.js";
 import {
   createTask,
   getTask,
@@ -10,17 +13,31 @@ import {
   setTaskProviderMeta,
 } from "../store/taskStore.js";
 import { createId } from "../utils/ids.js";
+import { saveRemoteAsset } from "../utils/assetStorage.js";
 
-export async function enqueueImageTask(projectId: string, input: ImageJobInput) {
+const klingVideoProvider = new KlingVideoProvider();
+
+function syncTaskAsset(projectId: string, taskId: string, patch: { taskId?: string; storageKey?: string; status?: "pending" | "running" | "done" | "failed"; progress?: number }) {
+  const task = getTask(projectId, taskId);
+  if (!task?.assetId) {
+    return undefined;
+  }
+
+  return updateProjectAsset(projectId, task.assetId, patch);
+}
+
+export async function enqueueImageTask(projectId: string, input: ImageJobInput, assetId?: string) {
   const taskId = createId();
-  createTask({ id: taskId, projectId, type: "image", input });
+  createTask({ id: taskId, projectId, type: "image", input, assetId });
+  syncTaskAsset(projectId, taskId, { taskId, status: "pending", progress: 0 });
   await imageQueue.add("generate-image", { taskId, projectId, input });
   return taskId;
 }
 
-export async function enqueueVideoTask(projectId: string, input: VideoJobInput) {
+export async function enqueueVideoTask(projectId: string, input: VideoJobInput, assetId?: string) {
   const taskId = createId();
-  createTask({ id: taskId, projectId, type: "video", input });
+  createTask({ id: taskId, projectId, type: "video", input, assetId });
+  syncTaskAsset(projectId, taskId, { taskId, status: "pending", progress: 0 });
   await videoQueue.add("generate-video", { taskId, projectId, input });
   return taskId;
 }
@@ -29,8 +46,40 @@ export function getTaskById(projectId: string, taskId: string) {
   return getTask(projectId, taskId);
 }
 
+export async function refreshTaskById(projectId: string, taskId: string) {
+  const task = getTask(projectId, taskId);
+  if (!task?.providerTaskId || task.provider !== "kling") {
+    return task;
+  }
+
+  if (!(task.status === "running" || (task.status === "failed" && task.error === "Provider task polling timed out"))) {
+    return task;
+  }
+
+  const status = await klingVideoProvider.getStatus(task.providerTaskId);
+  setTaskProvider(projectId, taskId, { providerStatus: status.status });
+
+  if (status.status === "done" && status.url) {
+    const project = getProjectById(projectId);
+    if (!project) {
+      throw new Error("Project not found");
+    }
+
+    const saved = await saveRemoteAsset(status.url, "videos", project.code, "video/mp4");
+    setTaskDone(projectId, taskId, { storageKey: saved.storageKey });
+  } else if (status.status === "failed") {
+    setTaskFailed(projectId, taskId, status.error ?? "Provider task failed");
+  } else if (typeof status.progress === "number") {
+    setTaskProgress(projectId, taskId, status.progress);
+  }
+
+  return getTask(projectId, taskId);
+}
+
 export function setTaskRunning(projectId: string, taskId: string, progress?: number) {
-  return markTaskRunning(projectId, taskId, progress);
+  const task = markTaskRunning(projectId, taskId, progress);
+  syncTaskAsset(projectId, taskId, { taskId, status: "running", progress: progress ?? 0.05 });
+  return task;
 }
 
 export function setTaskProgress(projectId: string, taskId: string, progress: number, message?: string) {
@@ -38,11 +87,23 @@ export function setTaskProgress(projectId: string, taskId: string, progress: num
 }
 
 export function setTaskDone(projectId: string, taskId: string, output: Record<string, unknown> = {}) {
-  return markTaskDone(projectId, taskId, output);
+  const task = markTaskDone(projectId, taskId, output);
+  syncTaskAsset(projectId, taskId, {
+    taskId,
+    status: "done",
+    progress: 1,
+    storageKey: typeof output.storageKey === "string" ? output.storageKey : undefined,
+  });
+  if (task?.assetId) {
+    selectEntityReferenceAssetIfUnset(projectId, task.assetId);
+  }
+  return task;
 }
 
 export function setTaskFailed(projectId: string, taskId: string, error: string) {
-  return markTaskFailed(projectId, taskId, error);
+  const task = markTaskFailed(projectId, taskId, error);
+  syncTaskAsset(projectId, taskId, { taskId, status: "failed", progress: 1 });
+  return task;
 }
 
 export function assertTaskType(projectId: string, taskId: string, type: TaskType) {

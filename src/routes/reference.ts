@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 
-import { touchProject } from "../db/projectsIndex.js";
+import { createPendingGenerationTask } from "../services/generationTask.js";
 import { buildReferencePrompt, type ReferencePromptBody, validateSceneReferenceBody } from "../services/referencePrompt.js";
 import { enqueueImageTask } from "../services/taskService.js";
 
-type GenerateReferenceImageBody = ReferencePromptBody;
+type GenerateReferenceImageBody = ReferencePromptBody & { entityId?: number };
 type ReferenceQuery = { projectId?: string };
 
 export async function registerReferenceRoutes(app: FastifyInstance) {
@@ -13,54 +13,73 @@ export async function registerReferenceRoutes(app: FastifyInstance) {
     if (!projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const { entityType, name, desc, styleGuide, characters, props } = request.body ?? {};
+    const { entityId, entityType, name, desc, environmentDesc, styleGuide, characters, props } = request.body ?? {};
 
-    if (!entityType || !name || !desc) {
+    if (!Number.isFinite(Number(entityId)) || !entityType || !name || (entityType === "scene" ? !environmentDesc : !desc)) {
       return reply.code(400).send({
-        error: "entityType, name, desc are required",
+        error: entityType === "scene" ? "entityId, entityType, name, environmentDesc are required" : "entityId, entityType, name, desc are required",
       });
     }
 
     if (entityType === "scene") {
-      const validationError = validateSceneReferenceBody(characters, props);
+      const validationError = validateSceneReferenceBody(characters, props, environmentDesc);
       if (validationError) {
         return reply.code(400).send({ error: validationError });
       }
     }
 
-    const prompt = buildReferencePrompt({ entityType, name, desc, styleGuide, characters, props });
+    const prompt = buildReferencePrompt({ entityType, name, desc, environmentDesc, styleGuide, characters, props });
 
-    touchProject(projectId);
-    const taskId = await enqueueImageTask(projectId, {
-      styleGuide,
-      shotText: prompt.shotText,
-      scene: prompt.scene,
-      characters: prompt.characters,
-      props: prompt.props,
-      referenceImages: prompt.referenceImages,
-    });
+    try {
+      const result = await createPendingGenerationTask({
+        projectId,
+        entityType,
+        entityId: Number(entityId),
+        assetType: "reference",
+        asset: {
+          status: "pending",
+          progress: 0,
+          kind: "reference",
+        },
+        enqueue: (assetId) =>
+          enqueueImageTask(
+            projectId,
+            {
+              styleGuide,
+              shotText: prompt.shotText,
+              scene: prompt.scene,
+              characters: prompt.characters,
+              props: prompt.props,
+              referenceImages: prompt.referenceImages,
+            },
+            assetId,
+          ),
+      });
 
-    return reply.code(202).send({ taskId });
+      return reply.code(202).send(result);
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "生成参考图失败" });
+    }
   });
 
   app.post<{ Querystring: ReferenceQuery; Body: GenerateReferenceImageBody }>("/api/preview-reference-prompt", async (request, reply) => {
     if (!request.query.projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const { entityType, name, desc, styleGuide, characters, props } = request.body ?? {};
+    const { entityType, name, desc, environmentDesc, styleGuide, characters, props } = request.body ?? {};
 
-    if (!entityType || !name || !desc) {
-      return reply.code(400).send({ error: "entityType, name, desc are required" });
+    if (!entityType || !name || (entityType === "scene" ? !environmentDesc : !desc)) {
+      return reply.code(400).send({ error: entityType === "scene" ? "entityType, name, environmentDesc are required" : "entityType, name, desc are required" });
     }
 
     if (entityType === "scene") {
-      const validationError = validateSceneReferenceBody(characters, props, desc);
+      const validationError = validateSceneReferenceBody(characters, props, environmentDesc);
       if (validationError) {
         return reply.code(400).send({ error: validationError });
       }
     }
 
-    const prompt = buildReferencePrompt({ entityType, name, desc, styleGuide, characters, props });
+    const prompt = buildReferencePrompt({ entityType, name, desc, environmentDesc, styleGuide, characters, props });
     return reply.send({ prompt: prompt.shotText });
   });
 }

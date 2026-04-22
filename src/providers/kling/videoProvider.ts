@@ -10,7 +10,7 @@ const KLING_OMNI_VIDEO_PATH = "/v1/videos/omni-video";
 function mapStatus(value: unknown): ProviderStatusResult["status"] {
   const normalized = String(value ?? "").toLowerCase();
 
-  if (["done", "completed", "success", "succeeded"].includes(normalized)) {
+  if (["done", "completed", "success", "succeed", "succeeded"].includes(normalized)) {
     return "done";
   }
 

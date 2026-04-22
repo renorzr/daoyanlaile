@@ -6,9 +6,109 @@ const projectDbs = new Map<string, Database.Database>();
 
 function initializeProjectDb(db: Database.Database) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS app_state (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
+    CREATE TABLE IF NOT EXISTS project_meta (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      script_text TEXT NOT NULL DEFAULT '',
+      style_guide TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scenes (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      desc TEXT NOT NULL DEFAULT '',
+      environment_desc TEXT NOT NULL DEFAULT '',
+      selected_reference_asset_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS characters (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      desc TEXT NOT NULL DEFAULT '',
+      selected_reference_asset_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS props (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      desc TEXT NOT NULL DEFAULT '',
+      selected_reference_asset_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS shots (
+      id INTEGER PRIMARY KEY,
+      scene_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      dialogue TEXT NOT NULL DEFAULT '',
+      camera TEXT NOT NULL DEFAULT '',
+      reference_frame_description TEXT NOT NULL DEFAULT '',
+      first_frame_description TEXT NOT NULL DEFAULT '',
+      last_frame_description TEXT NOT NULL DEFAULT '',
+      selected_reference_asset_id TEXT,
+      selected_first_frame_asset_id TEXT,
+      selected_last_frame_asset_id TEXT,
+      selected_video_asset_id TEXT,
+      video_prompt TEXT NOT NULL DEFAULT '',
+      video_mode TEXT NOT NULL DEFAULT 'std',
+      video_duration TEXT NOT NULL DEFAULT '5',
+      video_aspect_ratio TEXT NOT NULL DEFAULT '16:9',
+      video_sound TEXT NOT NULL DEFAULT 'off',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scene_characters (
+      scene_id INTEGER NOT NULL,
+      character_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (scene_id, character_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS scene_props (
+      scene_id INTEGER NOT NULL,
+      prop_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (scene_id, prop_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS character_props (
+      character_id INTEGER NOT NULL,
+      prop_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (character_id, prop_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS shot_characters (
+      shot_id INTEGER NOT NULL,
+      character_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (shot_id, character_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS shot_props (
+      shot_id INTEGER NOT NULL,
+      prop_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (shot_id, prop_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS assets (
+      id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      asset_type TEXT NOT NULL,
+      storage_key TEXT,
+      status TEXT NOT NULL,
+      progress REAL NOT NULL DEFAULT 0,
+      task_id TEXT,
+      created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
@@ -18,6 +118,12 @@ function initializeProjectDb(db: Database.Database) {
       updated_at INTEGER NOT NULL
     );
   `);
+
+  db.prepare(
+    `INSERT INTO project_meta (id, script_text, style_guide, updated_at)
+     VALUES (1, '', '', @updatedAt)
+     ON CONFLICT(id) DO NOTHING`,
+  ).run({ updatedAt: Date.now() });
 }
 
 export function getProjectDb(projectId: string) {

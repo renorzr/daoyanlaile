@@ -1,22 +1,13 @@
 import type { FastifyInstance } from "fastify";
 
-import { touchProject } from "../db/projectsIndex.js";
+import { createPendingGenerationTask } from "../services/generationTask.js";
 import { buildImagePromptPreview } from "../services/imagePrompt.js";
+import { buildShotImageJobInput } from "../services/shotGeneration.js";
 import { enqueueImageTask } from "../services/taskService.js";
 
 type GenerateImageBody = {
-  styleGuide?: string;
-  shotText?: string;
-  scene?: string;
-  characters?: string[];
-  props?: string[];
-  referenceImages?: Array<{
-    imageUrl?: string;
-    mimeType?: string;
-    role?: "scene" | "character" | "prop";
-    name?: string;
-    desc?: string;
-  }>;
+  shotId?: number;
+  shotImageType?: "reference" | "first_frame" | "last_frame";
 };
 
 type ImageQuery = {
@@ -24,31 +15,24 @@ type ImageQuery = {
 };
 
 export async function registerImageRoutes(app: FastifyInstance) {
-  function normalizeInput(body: GenerateImageBody = {}) {
-    const { styleGuide, shotText, scene, characters, props, referenceImages } = body;
+  function normalizePreviewInput(body: GenerateImageBody = {}) {
+    const shotId = Number(body.shotId);
+    const shotImageType = body.shotImageType;
 
-    if (!shotText || !scene || !Array.isArray(characters) || !Array.isArray(props)) {
+    if (!Number.isFinite(shotId) || !shotImageType) {
       return undefined;
     }
 
     return {
-      styleGuide,
-      shotText,
-      scene,
-      characters,
-      props,
-      referenceImages: Array.isArray(referenceImages)
-        ? referenceImages
-            .filter((item) => item?.imageUrl && item?.role)
-            .map((item) => ({
-              imageUrl: String(item?.imageUrl),
-              mimeType: item?.mimeType ? String(item.mimeType) : undefined,
-              role: item?.role as "scene" | "character" | "prop",
-              name: item?.name ? String(item.name) : undefined,
-              desc: item?.desc ? String(item.desc) : undefined,
-            }))
-        : undefined,
+      shotId,
+      shotImageType,
     };
+  }
+
+  function sendRouteError(reply: { code: (statusCode: number) => { send: (body: { error: string }) => unknown } }, error: unknown) {
+    const message = error instanceof Error ? error.message : "Invalid request";
+    const statusCode = message.endsWith("not found") ? 404 : 400;
+    return reply.code(statusCode).send({ error: message });
   }
 
   app.post<{ Querystring: ImageQuery; Body: GenerateImageBody }>("/api/generate-image", async (request, reply) => {
@@ -56,29 +40,49 @@ export async function registerImageRoutes(app: FastifyInstance) {
     if (!projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const input = normalizeInput(request.body ?? {});
+    const input = normalizePreviewInput(request.body ?? {});
 
     if (!input) {
       return reply.code(400).send({
-        error: "shotText, scene, characters, props are required",
+        error: "shotId and shotImageType are required",
       });
     }
 
-    touchProject(projectId);
-    const taskId = await enqueueImageTask(projectId, input);
-    return reply.code(202).send({ taskId });
+    try {
+      const jobInput = await buildShotImageJobInput(projectId, input.shotId, input.shotImageType);
+      const result = await createPendingGenerationTask({
+        projectId,
+        entityType: "shot",
+        entityId: input.shotId,
+        assetType: input.shotImageType === "reference" ? "shot_reference" : input.shotImageType === "first_frame" ? "shot_first_frame" : "shot_last_frame",
+        asset: {
+          status: "pending",
+          progress: 0,
+          shotImageType: input.shotImageType,
+        },
+        enqueue: (assetId) => enqueueImageTask(projectId, jobInput, assetId),
+      });
+      return reply.code(202).send(result);
+    } catch (error) {
+      return sendRouteError(reply, error);
+    }
   });
 
   app.post<{ Querystring: ImageQuery; Body: GenerateImageBody }>("/api/preview-image-prompt", async (request, reply) => {
     if (!request.query.projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const input = normalizeInput(request.body ?? {});
+    const input = normalizePreviewInput(request.body ?? {});
 
     if (!input) {
-      return reply.code(400).send({ error: "shotText, scene, characters, props are required" });
+      return reply.code(400).send({ error: "shotId and shotImageType are required" });
     }
 
-    return reply.send({ prompt: buildImagePromptPreview(input) });
+    try {
+      const jobInput = await buildShotImageJobInput(request.query.projectId, input.shotId, input.shotImageType);
+      return reply.send({ prompt: buildImagePromptPreview(jobInput) });
+    } catch (error) {
+      return sendRouteError(reply, error);
+    }
   });
 }

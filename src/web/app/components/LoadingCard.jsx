@@ -1,5 +1,10 @@
+import { useTaskProgressStore } from "../../store/taskProgressStore.js";
+
 export default function LoadingCard({ asset, mediaType }) {
-  const isFailed = asset.status === "failed";
+  const taskProgress = useTaskProgressStore((state) => (asset.taskId ? state.tasks[asset.taskId] : undefined));
+  const effectiveStatus = taskProgress?.status ?? asset.status;
+  const effectiveProgress = typeof taskProgress?.progress === "number" ? taskProgress.progress : asset.progress ?? 0;
+  const isFailed = effectiveStatus === "failed";
 
   return (
     <div className="flex h-40 w-full flex-col items-center justify-center gap-3 bg-gray-100 px-4 text-center text-sm text-gray-600">
@@ -12,10 +17,10 @@ export default function LoadingCard({ asset, mediaType }) {
       <div className="w-full rounded-full bg-gray-200">
         <div
           className={`h-2 rounded-full ${isFailed ? "bg-red-500" : "bg-black"}`}
-          style={{ width: `${Math.max(8, Math.round((asset.progress ?? 0) * 100))}%` }}
+          style={{ width: `${Math.max(8, Math.round(effectiveProgress * 100))}%` }}
         />
       </div>
-      <div className="text-xs text-gray-500">进度 {Math.round((asset.progress ?? 0) * 100)}%</div>
+      <div className="text-xs text-gray-500">进度 {Math.round(effectiveProgress * 100)}%</div>
     </div>
   );
 }

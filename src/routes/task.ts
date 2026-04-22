@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
-import { getTaskById } from "../services/taskService.js";
+import { hydrateTask } from "../services/assetModel.js";
+import { getTaskById, refreshTaskById } from "../services/taskService.js";
 
 type TaskQuery = {
   projectId?: string;
@@ -13,7 +14,7 @@ export async function registerTaskRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "projectId is required" });
     }
 
-    const task = getTaskById(projectId, request.params.id);
+    let task = getTaskById(projectId, request.params.id);
 
     if (!task) {
       return reply.code(404).send({
@@ -21,6 +22,8 @@ export async function registerTaskRoutes(app: FastifyInstance) {
       });
     }
 
-    return reply.send(task);
+    task = await refreshTaskById(projectId, request.params.id) ?? task;
+
+    return reply.send(await hydrateTask(task));
   });
 }

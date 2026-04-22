@@ -22,7 +22,7 @@ export function startImageWorker(connection: Redis) {
         setTaskProgress(job.data.projectId, job.data.taskId, progress);
       });
 
-      setTaskDone(job.data.projectId, job.data.taskId, { url: result.url });
+      setTaskDone(job.data.projectId, job.data.taskId, { storageKey: result.storageKey });
       return result;
     },
     { connection },

@@ -7,7 +7,8 @@ export type TaskInput = Record<string, unknown>;
 export type Asset = {
   id: string;
   taskId?: string;
-  url: string;
+  url?: string;
+  storageKey?: string;
   status: TaskStatus;
   progress: number;
   kind?: "reference" | "generated";
@@ -18,6 +19,7 @@ export type Task = {
   id: string;
   projectId: string;
   type: TaskType;
+  assetId?: string;
   status: TaskStatus;
   progress: number;
   message?: string;
@@ -56,6 +58,7 @@ export type Scene = {
   id: number;
   name?: string;
   desc: string;
+  environmentDesc?: string;
   img?: string;
   referenceImages?: Asset[];
   selectedReferenceImageId?: string;
@@ -74,6 +77,7 @@ export type Prop = {
 
 export type ShotDraft = {
   id: number;
+  order?: number;
   description: string;
   dialogue: string;
   camera: string;
@@ -100,6 +104,7 @@ export type RoughScriptAnalysisResult = {
 
 export type ProjectShot = {
   id: number;
+  order: number;
   description: string;
   dialogue: string;
   camera: string;
@@ -111,10 +116,8 @@ export type ProjectShot = {
   propIds: number[];
   images: Asset[];
   videos: Asset[];
-  selectedImageId?: string;
   selectedReferenceImageId?: string;
   selectedVideoId?: string;
-  videoReferenceImageIds: string[];
   selectedFirstFrameImageId?: string;
   selectedLastFrameImageId?: string;
   videoMode: "std" | "pro";
@@ -142,6 +145,7 @@ export type ImageJobInput = {
   props: string[];
   referenceImages?: Array<{
     imageUrl: string;
+    storageKey?: string;
     mimeType?: string;
     role: "scene" | "character" | "prop";
     name?: string;
@@ -159,6 +163,7 @@ export type VideoJobInput = {
   sound?: "on" | "off";
   imageList?: Array<{
     imageUrl: string;
+    storageKey?: string;
     role: "reference" | "first_frame" | "end_frame";
     name?: string;
   }>;

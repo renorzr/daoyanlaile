@@ -17,6 +17,18 @@ function parseBase64Payload(input: string) {
 }
 
 function extensionFromMime(mimeType: string) {
+  if (mimeType.includes("mp4")) {
+    return "mp4";
+  }
+
+  if (mimeType.includes("webm")) {
+    return "webm";
+  }
+
+  if (mimeType.includes("quicktime") || mimeType.includes("mov")) {
+    return "mov";
+  }
+
   if (mimeType.includes("jpeg") || mimeType.includes("jpg")) {
     return "jpg";
   }

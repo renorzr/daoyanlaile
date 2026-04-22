@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { useStoryboardStore } from "../../store/storyboardStore.js";
 import Card from "../components/Card.jsx";
 import EmptyState from "../components/EmptyState.jsx";
@@ -6,12 +8,18 @@ import EntitySetupCard from "../components/entity/EntitySetupCard.jsx";
 export default function SetupPage({ onPreviewImage }) {
   const styleGuide = useStoryboardStore((state) => state.styleGuide);
   const setStyleGuide = useStoryboardStore((state) => state.setStyleGuide);
+  const commitStyleGuide = useStoryboardStore((state) => state.commitStyleGuide);
   const generateAllReferenceImages = useStoryboardStore((state) => state.generateAllReferenceImages);
   const isGeneratingAllReferences = useStoryboardStore((state) => state.isGeneratingAllReferences);
   const bulkReferenceProgressLabel = useStoryboardStore((state) => state.bulkReferenceProgressLabel);
   const characters = useStoryboardStore((state) => state.characters);
   const scenes = useStoryboardStore((state) => state.scenes);
   const props = useStoryboardStore((state) => state.props);
+  const [styleGuideDraft, setStyleGuideDraft] = useState(styleGuide);
+
+  useEffect(() => {
+    setStyleGuideDraft(styleGuide);
+  }, [styleGuide]);
 
   return (
     <div className="h-full overflow-auto p-4">
@@ -21,8 +29,12 @@ export default function SetupPage({ onPreviewImage }) {
             <div className="mb-2 text-sm text-gray-600">这段描述会自动应用到所有图片生成和视频生成。</div>
             <textarea
               className="min-h-28 w-full rounded border p-3"
-              value={styleGuide}
-              onChange={(event) => setStyleGuide(event.target.value)}
+              value={styleGuideDraft}
+              onChange={(event) => setStyleGuideDraft(event.target.value)}
+              onBlur={() => {
+                setStyleGuide(styleGuideDraft);
+                commitStyleGuide();
+              }}
               placeholder="例如：国风水彩动画，明快儿童绘本质感，柔和高饱和配色，清晨暖光，镜头语言轻松童趣。"
             />
           </label>

@@ -17,7 +17,7 @@ export default function TimelinePage() {
       <div className="flex h-36 gap-2 overflow-x-auto p-3">
         {shots.map((shot, index) => {
           const selectedVideo = getSelectedAsset(shot.videos, shot.selectedVideoId);
-          const selectedImage = getSelectedAsset(shot.images, shot.selectedImageId);
+          const selectedImage = getSelectedAsset(shot.images, shot.selectedReferenceImageId);
 
           return (
             <div key={shot.id} className="w-36 shrink-0 rounded border bg-white p-2">

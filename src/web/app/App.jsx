@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
-import { saveProject } from "../lib/taskApi.js";
 import ImagePreviewModal from "./components/ImagePreviewModal.jsx";
-import { toPersistableProject } from "./lib/projectView.js";
 import ExportPage from "./pages/ExportPage.jsx";
 import ScriptPage from "./pages/ScriptPage.jsx";
 import SetupPage from "./pages/SetupPage.jsx";
@@ -22,11 +21,40 @@ function formatProjectTime(value) {
   }
 }
 
+const APP_STEPS = ["script", "setup", "storyboard", "timeline", "export"];
+
+function parseRoute(pathname) {
+  const match = pathname.match(/^\/projects\/([^/]+)\/(script|setup|storyboard|timeline|export)(?:\/([^/]+))?(?:\/([^/]+))?$/);
+  if (!match) {
+    return { projectId: undefined, step: undefined, sceneId: undefined, shotId: undefined };
+  }
+
+  return {
+    projectId: match[1],
+    step: match[2],
+    sceneId: match[3],
+    shotId: match[4],
+  };
+}
+
+function buildProjectPath(projectId, step, sceneId, shotId) {
+  if (!projectId || !step) {
+    return "/";
+  }
+
+  if (step === "storyboard") {
+    return `/projects/${projectId}/storyboard${sceneId ? `/${sceneId}` : ""}${shotId ? `/${shotId}` : ""}`;
+  }
+
+  return `/projects/${projectId}/${step}`;
+}
+
 export default function App() {
-  const [step, setStep] = useState("script");
   const [previewAsset, setPreviewAsset] = useState(null);
   const [isProjectMenuOpen, setIsProjectMenuOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
   const loadProject = useStoryboardStore((state) => state.loadProject);
   const loadProjects = useStoryboardStore((state) => state.loadProjects);
   const createProject = useStoryboardStore((state) => state.createProject);
@@ -35,15 +63,42 @@ export default function App() {
   const projects = useStoryboardStore((state) => state.projects);
   const currentProjectId = useStoryboardStore((state) => state.currentProjectId);
   const currentProjectMeta = useStoryboardStore((state) => state.currentProjectMeta);
+  const route = parseRoute(location.pathname);
+  const currentStep = route.step ?? "script";
 
   useEffect(() => {
     void (async () => {
       const project = await loadProjects();
-      if (project?.id) {
-        await loadProject(project.id);
+      if (route.projectId) {
+        if (project?.id) {
+          await loadProject(route.projectId);
+        }
+      } else if (project?.id) {
+        navigate(buildProjectPath(project.id, "script"), { replace: true });
       }
     })();
-  }, [loadProject, loadProjects]);
+  }, [loadProject, loadProjects, navigate, route.projectId]);
+
+  useEffect(() => {
+    if (!projects.length) {
+      return;
+    }
+
+    if (!route.projectId) {
+      navigate(buildProjectPath(projects[0].id, "script"), { replace: true });
+      return;
+    }
+
+    const targetProject = projects.find((project) => project.id === route.projectId);
+    if (!targetProject) {
+      navigate(buildProjectPath(projects[0].id, "script"), { replace: true });
+      return;
+    }
+
+    if (currentProjectId !== route.projectId) {
+      void switchProject(route.projectId);
+    }
+  }, [currentProjectId, navigate, projects, route.projectId, switchProject]);
 
   useEffect(() => {
     if (!previewAsset) {
@@ -60,45 +115,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [previewAsset]);
 
-  useEffect(() => {
-    let timerId;
-
-    const unsubscribe = useStoryboardStore.subscribe((state, previousState) => {
-      if (state.isLoadingProject) {
-        return;
-      }
-
-      const currentSnapshot = JSON.stringify(toPersistableProject(state));
-      const previousSnapshot = JSON.stringify(toPersistableProject(previousState));
-
-      if (currentSnapshot === previousSnapshot) {
-        return;
-      }
-
-      if (timerId) {
-        window.clearTimeout(timerId);
-      }
-
-      timerId = window.setTimeout(() => {
-        const latestState = useStoryboardStore.getState();
-        if (!latestState.currentProjectId) {
-          return;
-        }
-
-        saveProject(latestState.currentProjectId, toPersistableProject(latestState)).catch((error) => {
-          console.error("Failed to persist project", error);
-        });
-      }, 500);
-    });
-
-    return () => {
-      if (timerId) {
-        window.clearTimeout(timerId);
-      }
-      unsubscribe();
-    };
-  }, []);
-
   if (isLoadingProject) {
     return <div className="flex h-screen items-center justify-center text-sm text-gray-500">正在加载项目...</div>;
   }
@@ -107,12 +123,12 @@ export default function App() {
     <div className="flex h-screen flex-col bg-white text-gray-900">
       <div className="flex items-center justify-between gap-4 border-b p-4">
         <div className="flex gap-4">
-          {["script", "setup", "storyboard", "timeline", "export"].map((item) => (
+          {APP_STEPS.map((item) => (
             <button
               key={item}
-              onClick={() => setStep(item)}
+              onClick={() => navigate(buildProjectPath(currentProjectId, item))}
               className={`rounded px-3 py-1 capitalize ${
-                step === item ? "bg-black text-white" : "bg-gray-200"
+                currentStep === item ? "bg-black text-white" : "bg-gray-200"
               }`}
             >
               {item}
@@ -136,7 +152,7 @@ export default function App() {
                     }`}
                     onClick={() => {
                       setIsProjectMenuOpen(false);
-                      void switchProject(project.id);
+                      navigate(buildProjectPath(project.id, currentStep === "storyboard" ? "storyboard" : currentStep || "script"));
                     }}
                   >
                     <div className="font-medium">{project.name}</div>
@@ -163,12 +179,19 @@ export default function App() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-hidden">
-        {step === "script" && <ScriptPage />}
-        {step === "setup" && <SetupPage onPreviewImage={setPreviewAsset} />}
-        {step === "storyboard" && <StoryboardPage onPreviewImage={setPreviewAsset} />}
-        {step === "timeline" && <TimelinePage />}
-        {step === "export" && <ExportPage />}
+        <div className="flex-1 overflow-hidden">
+        {currentStep === "script" && <ScriptPage />}
+        {currentStep === "setup" && <SetupPage onPreviewImage={setPreviewAsset} />}
+        {currentStep === "storyboard" && (
+          <StoryboardPage
+            onPreviewImage={setPreviewAsset}
+            routeSceneId={route.sceneId}
+            routeShotId={route.shotId}
+            onNavigate={(sceneId, shotId) => navigate(buildProjectPath(currentProjectId, "storyboard", sceneId, shotId))}
+          />
+        )}
+        {currentStep === "timeline" && <TimelinePage />}
+        {currentStep === "export" && <ExportPage />}
       </div>
 
       <ImagePreviewModal asset={previewAsset} onClose={() => setPreviewAsset(null)} />
@@ -176,7 +199,8 @@ export default function App() {
         open={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onCreate={async (payload) => {
-          await createProject(payload);
+          const project = await createProject(payload);
+          navigate(buildProjectPath(project.id, "script"));
           setIsCreateModalOpen(false);
         }}
       />

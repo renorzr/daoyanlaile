@@ -6,6 +6,7 @@ export type ProviderStatusResult = {
   status: ProviderTaskState;
   progress?: number;
   url?: string;
+  storageKey?: string;
   error?: string;
   raw?: unknown;
 };
@@ -14,6 +15,7 @@ export type ProviderSubmitResult =
   | {
       mode: "immediate";
       url: string;
+      storageKey?: string;
       raw?: unknown;
     }
   | {
@@ -26,6 +28,7 @@ export type ProviderSubmitResult =
 export interface ScriptProvider {
   analyzeScript(script: string): Promise<ScriptAnalysisResult>;
   analyzeScriptRough(script: string): Promise<RoughScriptAnalysisResult>;
+  analyzePropsDetailed(script: string, roughProps: Prop[], roughCharacters: Character[], roughScenes: Scene[]): Promise<Prop[]>;
   analyzeCharacters(script: string, roughCharacters: Character[], props: Prop[]): Promise<Character[]>;
   analyzeScenes(script: string, roughScenes: Scene[], characters: Character[], props: Prop[]): Promise<Scene[]>;
   analyzeSceneShots(script: string, scene: Scene, characters: Character[], props: Prop[]): Promise<ShotDraft[]>;

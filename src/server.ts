@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { startWorkers } from "./queue/index.js";
 import { registerImageRoutes } from "./routes/image.js";
+import { registerEditorRoutes } from "./routes/editor.js";
 import { registerProjectRoutes } from "./routes/project.js";
 import { registerProjectsRoutes } from "./routes/projects.js";
 import { registerReferenceRoutes } from "./routes/reference.js";
@@ -13,7 +14,7 @@ import { registerTaskRoutes } from "./routes/task.js";
 import { registerVideoRoutes } from "./routes/video.js";
 import { env } from "./config/env.js";
 
-async function buildServer() {
+export async function buildServer() {
   const app = Fastify({ logger: true });
 
   await app.register(cors, {
@@ -28,6 +29,7 @@ async function buildServer() {
   });
 
   await registerImageRoutes(app);
+  await registerEditorRoutes(app);
   await registerProjectsRoutes(app);
   await registerProjectRoutes(app);
   await registerReferenceRoutes(app);
@@ -78,4 +80,6 @@ async function start() {
   }
 }
 
-start();
+if (process.env.NODE_ENV !== "test") {
+  start();
+}

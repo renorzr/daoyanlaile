@@ -3,6 +3,7 @@ import { getProjectById } from "../db/projectsIndex.js";
 import { KlingVideoProvider } from "../providers/kling/videoProvider.js";
 import { setTaskProviderMeta } from "../store/taskStore.js";
 import { saveRemoteAsset } from "../utils/assetStorage.js";
+import { signAssetUrl } from "../utils/objectStorage.js";
 import { pollProviderTask } from "./providerPolling.js";
 
 const videoProvider = new KlingVideoProvider();
@@ -19,7 +20,9 @@ export async function generateVideoAsset(
     projectCode?: string;
     imageList?: Array<{
       imageUrl: string;
+      storageKey?: string;
       role: "reference" | "first_frame" | "end_frame";
+      name?: string;
     }>;
   },
   onProgress?: (progress: number) => void,
@@ -29,7 +32,16 @@ export async function generateVideoAsset(
     throw new Error("Project not found");
   }
 
-  const submitted = await videoProvider.submit({ ...input, projectCode: project.code });
+  const submitted = await videoProvider.submit({
+    ...input,
+    projectCode: project.code,
+    imageList: await Promise.all(
+      (input.imageList ?? []).map(async (item) => ({
+        ...item,
+        imageUrl: item.storageKey ? await signAssetUrl(item.storageKey) : item.imageUrl,
+      })),
+    ),
+  });
 
   setTaskProviderMeta(projectId, localTaskId, {
     provider: "kling",
@@ -42,7 +54,7 @@ export async function generateVideoAsset(
   if (submitted.mode === "immediate") {
     onProgress?.(1);
     const saved = await saveRemoteAsset(submitted.url, "videos", project.code, "video/mp4");
-    return { url: saved.publicUrl };
+    return { url: saved.publicUrl, storageKey: saved.storageKey };
   }
 
   const result = await pollProviderTask(submitted.taskId, (taskId) => videoProvider.getStatus(taskId), (status) => {
@@ -60,6 +72,6 @@ export async function generateVideoAsset(
   }
 
   return {
-    url: (await saveRemoteAsset(result.url, "videos", project.code, "video/mp4")).publicUrl,
+    ...(await saveRemoteAsset(result.url, "videos", project.code, "video/mp4")),
   };
 }

@@ -86,13 +86,6 @@ export function getProject(projectId) {
   return request(withProjectId("/project", projectId));
 }
 
-export function saveProject(projectId, payload) {
-  return request(withProjectId("/project", projectId), {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
 export function analyzeScript(projectId, payload) {
   return request(withProjectId("/analyze-script", projectId), {
     method: "POST",
@@ -118,9 +111,173 @@ export function createProject(payload) {
   });
 }
 
+export function updateProjectMeta(projectId, payload) {
+  return request(withProjectId("/project/meta", projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateScene(projectId, sceneId, payload) {
+  return request(withProjectId(`/scenes/${sceneId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCharacter(projectId, characterId, payload) {
+  return request(withProjectId(`/characters/${characterId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProp(projectId, propId, payload) {
+  return request(withProjectId(`/props/${propId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function setSceneCharacters(projectId, sceneId, characterIds) {
+  return request(withProjectId(`/scenes/${sceneId}/characters`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ characterIds }),
+  });
+}
+
+export function setSceneProps(projectId, sceneId, propIds) {
+  return request(withProjectId(`/scenes/${sceneId}/props`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ propIds }),
+  });
+}
+
+export function setCharacterProps(projectId, characterId, propIds) {
+  return request(withProjectId(`/characters/${characterId}/props`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ propIds }),
+  });
+}
+
+export function createShot(projectId, sceneId) {
+  return request(withProjectId("/shots", projectId), {
+    method: "POST",
+    body: JSON.stringify({ sceneId }),
+  });
+}
+
+export function updateShot(projectId, shotId, payload) {
+  return request(withProjectId(`/shots/${shotId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteShot(projectId, shotId) {
+  return request(withProjectId(`/shots/${shotId}`, projectId), {
+    method: "DELETE",
+  });
+}
+
+export function setShotCharacters(projectId, shotId, characterIds) {
+  return request(withProjectId(`/shots/${shotId}/characters`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ characterIds }),
+  });
+}
+
+export function setShotProps(projectId, shotId, propIds) {
+  return request(withProjectId(`/shots/${shotId}/props`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ propIds }),
+  });
+}
+
+export function moveShotUp(projectId, shotId) {
+  return request(withProjectId(`/shots/${shotId}/move-up`, projectId), {
+    method: "POST",
+  });
+}
+
+export function moveShotDown(projectId, shotId) {
+  return request(withProjectId(`/shots/${shotId}/move-down`, projectId), {
+    method: "POST",
+  });
+}
+
+export function createAsset(projectId, payload) {
+  return request(withProjectId("/assets", projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateAsset(projectId, assetId, payload) {
+  return request(withProjectId(`/assets/${assetId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAsset(projectId, assetId) {
+  return request(withProjectId(`/assets/${assetId}`, projectId), {
+    method: "DELETE",
+  });
+}
+
+export function selectSceneReference(projectId, sceneId, assetId) {
+  return request(withProjectId(`/scenes/${sceneId}/select-reference`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectCharacterReference(projectId, characterId, assetId) {
+  return request(withProjectId(`/characters/${characterId}/select-reference`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectPropReference(projectId, propId, assetId) {
+  return request(withProjectId(`/props/${propId}/select-reference`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectShotReferenceImage(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/select-reference-image`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectShotFirstFrame(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/select-first-frame`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectShotLastFrame(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/select-last-frame`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectShotVideo(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/select-video`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
 export async function pollTask(projectId, taskId, onUpdate, options = {}) {
   const intervalMs = options.intervalMs ?? 1000;
-  const maxAttempts = options.maxAttempts ?? 120;
+  const maxAttempts = options.maxAttempts ?? 600;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const task = await getTask(projectId, taskId);

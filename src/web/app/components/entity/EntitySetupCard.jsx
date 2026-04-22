@@ -7,33 +7,7 @@ import EmptyState from "../EmptyState.jsx";
 import PromptPreviewModal from "../PromptPreviewModal.jsx";
 
 function getSceneGenerationIssue(entity, characters, props) {
-  const selectedCharacterIds = entity.characterIds ?? [];
-  const selectedPropIds = entity.propIds ?? [];
-
-  if (selectedCharacterIds.length === 0 && selectedPropIds.length === 0) {
-    return "生成场景图前，至少要关联一个人物或道具。";
-  }
-
-  const missingCharacters = selectedCharacterIds.flatMap((characterId) => {
-    const character = characters.find((item) => item.id === characterId);
-    const hasReference = (character?.referenceImages ?? []).some(
-      (asset) => asset.id === character?.selectedReferenceImageId && asset.status === "done" && asset.url,
-    );
-
-    return hasReference ? [] : [character?.name ?? `人物${characterId}`];
-  });
-
-  const missingProps = selectedPropIds.flatMap((propId) => {
-    const prop = props.find((item) => item.id === propId);
-    const hasReference = (prop?.referenceImages ?? []).some(
-      (asset) => asset.id === prop?.selectedReferenceImageId && asset.status === "done" && asset.url,
-    );
-
-    return hasReference ? [] : [prop?.name ?? `道具${propId}`];
-  });
-
-  const missingNames = [...missingCharacters, ...missingProps];
-  return missingNames.length > 0 ? `这些关联实体还没有已应用参考图：${missingNames.join("、")}` : "";
+  return entity.environmentDesc?.trim() ? "" : "生成场景环境图前，请先填写环境描述。";
 }
 
 function getCharacterLinkedProps(entity, props) {
@@ -46,6 +20,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const removeEntityReferenceAsset = useStoryboardStore((state) => state.removeEntityReferenceAsset);
   const selectEntityReferenceAsset = useStoryboardStore((state) => state.selectEntityReferenceAsset);
   const updateEntityField = useStoryboardStore((state) => state.updateEntityField);
+  const commitEntityField = useStoryboardStore((state) => state.commitEntityField);
   const characters = useStoryboardStore((state) => state.characters);
   const props = useStoryboardStore((state) => state.props);
   const generating = (entity.referenceImages ?? []).some(
@@ -58,7 +33,16 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [promptPreview, setPromptPreview] = useState({ prompt: "", error: "" });
+  const [nameDraft, setNameDraft] = useState(entity.name ?? "");
+  const [descDraft, setDescDraft] = useState(entity.desc ?? "");
+  const [environmentDescDraft, setEnvironmentDescDraft] = useState(entity.environmentDesc ?? "");
   const actionMenuRef = useRef(null);
+
+  useEffect(() => {
+    setNameDraft(entity.name ?? "");
+    setDescDraft(entity.desc ?? "");
+    setEnvironmentDescDraft(entity.environmentDesc ?? "");
+  }, [entity.desc, entity.environmentDesc, entity.name]);
 
   useEffect(() => {
     if (!isActionMenuOpen) {
@@ -85,7 +69,8 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
     return {
       entityType,
       name: entity.name ?? `entity-${entity.id}`,
-      desc: entity.desc,
+      desc: entityType === "scene" ? undefined : entity.desc,
+      environmentDesc: entityType === "scene" ? entity.environmentDesc ?? "" : undefined,
       styleGuide: useStoryboardStore.getState().styleGuide,
       characters:
         entityType === "scene"
@@ -159,20 +144,35 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
         <div className="flex-1 space-y-3">
           <input
             className="w-full rounded border px-3 py-2 font-semibold"
-            value={entity.name ?? ""}
-            onChange={(event) => updateEntityField(entityType, entity.id, "name", event.target.value)}
+            value={nameDraft}
+            onChange={(event) => setNameDraft(event.target.value)}
+            onBlur={() => {
+              updateEntityField(entityType, entity.id, "name", nameDraft);
+              commitEntityField(entityType, entity.id, "name");
+            }}
             placeholder="名称"
           />
           <textarea
             className="min-h-24 w-full rounded border px-3 py-2 text-sm text-gray-700"
-            value={entity.desc ?? ""}
-            onChange={(event) => updateEntityField(entityType, entity.id, "desc", event.target.value)}
-            placeholder="描述"
+            value={descDraft}
+            onChange={(event) => setDescDraft(event.target.value)}
+            onBlur={() => {
+              updateEntityField(entityType, entity.id, "desc", descDraft);
+              commitEntityField(entityType, entity.id, "desc");
+            }}
+            placeholder={entityType === "scene" ? "场景整体描述" : "描述"}
           />
           {entityType === "scene" ? (
-            <div className="text-xs text-gray-500">
-              场景描述可用 `[@char:id]` 和 `[@prop:id]` 引用关联实体，例如：`[@char:1]`腰上佩带的`[@prop:3]`，掉进江里。
-            </div>
+            <textarea
+              className="min-h-24 w-full rounded border px-3 py-2 text-sm text-gray-700"
+              value={environmentDescDraft}
+              onChange={(event) => setEnvironmentDescDraft(event.target.value)}
+              onBlur={() => {
+                updateEntityField(entityType, entity.id, "environmentDesc", environmentDescDraft);
+                commitEntityField(entityType, entity.id, "environmentDesc");
+              }}
+              placeholder="环境描述，用于生成场景环境图，例如山谷溪流、竹林小道、晨雾、逆光等。"
+            />
           ) : null}
         </div>
         <div ref={actionMenuRef} className="relative flex items-start gap-2">
@@ -182,7 +182,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
             disabled={generateDisabled}
             title={sceneGenerationIssue || undefined}
           >
-            {generating ? "生成中..." : "生成参考图"}
+            {generating ? "生成中..." : entityType === "scene" ? "生成环境图" : "生成参考图"}
           </button>
           <button
             type="button"
@@ -226,7 +226,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div>
             <div className="mb-2 text-sm font-medium">关联人物</div>
-            <div className="mb-2 text-xs text-gray-500">场景图生成时必须选定关联实体，且这些实体都要有已应用参考图。</div>
+            <div className="mb-2 text-xs text-gray-500">用于该场景的分镜拆解，不影响场景环境图生成。</div>
             <div className="flex flex-wrap gap-2">
               {characters.map((character) => {
                 const selected = selectedCharacterIds.includes(character.id);

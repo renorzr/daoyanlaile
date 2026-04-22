@@ -4,6 +4,7 @@ import { GeminiImageProvider } from "../providers/gemini/imageProvider.js";
 import { OpenAIImageProvider } from "../providers/openai/imageProvider.js";
 import type { ImageProvider } from "../providers/types.js";
 import type { ImageJobInput } from "../types.js";
+import { signAssetUrl } from "../utils/objectStorage.js";
 import { pollProviderTask } from "./providerPolling.js";
 import { setTaskProviderMeta } from "../store/taskStore.js";
 
@@ -46,7 +47,17 @@ export async function generateImageAsset(
   }
 
   const { provider: imageProvider, providerName, providerModel, providerBaseUrl } = getImageProvider();
-  const submitted = await imageProvider.submit({ ...input, projectCode: project.code });
+  const normalizedInput: ImageJobInput = {
+    ...input,
+    projectCode: project.code,
+    referenceImages: await Promise.all(
+      (input.referenceImages ?? []).map(async (image) => ({
+        ...image,
+        imageUrl: image.storageKey ? await signAssetUrl(image.storageKey) : image.imageUrl,
+      })),
+    ),
+  };
+  const submitted = await imageProvider.submit(normalizedInput);
 
   setTaskProviderMeta(projectId, localTaskId, {
     provider: providerName,
@@ -58,7 +69,7 @@ export async function generateImageAsset(
 
   if (submitted.mode === "immediate") {
     onProgress?.(1);
-    return { url: submitted.url };
+    return { url: submitted.url, storageKey: submitted.storageKey };
   }
 
   const result = await pollProviderTask(submitted.taskId, (taskId) => imageProvider.getStatus(taskId), (status) => {
@@ -77,5 +88,6 @@ export async function generateImageAsset(
 
   return {
     url: result.url,
+    storageKey: result.storageKey,
   };
 }
