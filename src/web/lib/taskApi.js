@@ -10,11 +10,16 @@ function withProjectId(path, projectId) {
 }
 
 async function request(path, options = {}) {
+  const headers = {
+    ...(options.headers || {}),
+  };
+
+  if (options.body !== undefined) {
+    headers["Content-Type"] = headers["Content-Type"] ?? "application/json";
+  }
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers,
     ...options,
   });
 
@@ -132,6 +137,13 @@ export function updateCharacter(projectId, characterId, payload) {
   });
 }
 
+export function updateEnvironment(projectId, environmentId, payload) {
+  return request(withProjectId(`/environments/${environmentId}`, projectId), {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function updateProp(projectId, propId, payload) {
   return request(withProjectId(`/props/${propId}`, projectId), {
     method: "PATCH",
@@ -194,6 +206,13 @@ export function setShotProps(projectId, shotId, propIds) {
   });
 }
 
+export function setShotEnvironmentImages(projectId, shotId, assetIds) {
+  return request(withProjectId(`/shots/${shotId}/environment-images`, projectId), {
+    method: "PUT",
+    body: JSON.stringify({ assetIds }),
+  });
+}
+
 export function moveShotUp(projectId, shotId) {
   return request(withProjectId(`/shots/${shotId}/move-up`, projectId), {
     method: "POST",
@@ -226,15 +245,15 @@ export function deleteAsset(projectId, assetId) {
   });
 }
 
-export function selectSceneReference(projectId, sceneId, assetId) {
-  return request(withProjectId(`/scenes/${sceneId}/select-reference`, projectId), {
+export function selectCharacterReference(projectId, characterId, assetId) {
+  return request(withProjectId(`/characters/${characterId}/select-reference`, projectId), {
     method: "POST",
     body: JSON.stringify({ assetId }),
   });
 }
 
-export function selectCharacterReference(projectId, characterId, assetId) {
-  return request(withProjectId(`/characters/${characterId}/select-reference`, projectId), {
+export function selectEnvironmentReference(projectId, environmentId, assetId) {
+  return request(withProjectId(`/environments/${environmentId}/select-reference`, projectId), {
     method: "POST",
     body: JSON.stringify({ assetId }),
   });
@@ -278,13 +297,15 @@ export function selectShotVideo(projectId, shotId, assetId) {
 export async function pollTask(projectId, taskId, onUpdate, options = {}) {
   const intervalMs = options.intervalMs ?? 1000;
   const maxAttempts = options.maxAttempts ?? 600;
+  let lastTask;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const task = await getTask(projectId, taskId);
+    lastTask = task;
     onUpdate(task);
 
     if (task.status === "done" || task.status === "failed") {
-      return task;
+      return { task, timedOut: false };
     }
 
     await new Promise((resolve) => {
@@ -292,5 +313,5 @@ export async function pollTask(projectId, taskId, onUpdate, options = {}) {
     });
   }
 
-  throw new Error("Task polling timed out");
+  return { task: lastTask, timedOut: true };
 }

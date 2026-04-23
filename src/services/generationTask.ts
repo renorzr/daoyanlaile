@@ -6,7 +6,7 @@ import { createId } from "../utils/ids.js";
 
 type CreatePendingGenerationTaskParams = {
   projectId: string;
-  entityType: "character" | "scene" | "prop" | "shot";
+  entityType: "environment" | "character" | "scene" | "prop" | "shot";
   entityId: number;
   assetType: "reference" | "shot_reference" | "shot_first_frame" | "shot_last_frame" | "generated_video";
   asset: Omit<Asset, "id">;

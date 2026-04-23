@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
 import { touchProject } from "../db/projectsIndex.js";
-import { generateSceneShots, startScriptAnalysisTask } from "../services/scriptService.js";
+import { startSceneShotsTask, startScriptAnalysisTask } from "../services/scriptService.js";
 
 type AnalyzeScriptBody = {
   script?: string;
@@ -48,7 +48,7 @@ export async function registerScriptRoutes(app: FastifyInstance) {
     }
 
     touchProject(projectId);
-    const shots = await generateSceneShots(projectId, sceneId);
-    return reply.send({ shots });
+    const taskId = await startSceneShotsTask(projectId, sceneId);
+    return reply.code(202).send({ taskId });
   });
 }

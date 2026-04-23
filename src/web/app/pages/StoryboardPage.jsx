@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { useStoryboardStore } from "../../store/storyboardStore.js";
 import CharacterList from "../components/entity/CharacterList.jsx";
@@ -11,12 +11,14 @@ export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShot
   const characters = useStoryboardStore((state) => state.characters);
   const props = useStoryboardStore((state) => state.props);
   const generateSceneShots = useStoryboardStore((state) => state.generateSceneShots);
+  const isGeneratingSceneShots = useStoryboardStore((state) => state.isGeneratingSceneShots);
+  const generatingSceneId = useStoryboardStore((state) => state.generatingSceneId);
+  const sceneShotsStep = useStoryboardStore((state) => state.sceneShotsStep);
   const addShot = useStoryboardStore((state) => state.addShot);
   const moveShotUp = useStoryboardStore((state) => state.moveShotUp);
   const moveShotDown = useStoryboardStore((state) => state.moveShotDown);
   const removeShot = useStoryboardStore((state) => state.removeShot);
 
-  const [isGenerating, setIsGenerating] = useState(false);
   const selectedSceneId = Number(routeSceneId);
   const selectedShotId = Number(routeShotId);
 
@@ -53,12 +55,7 @@ export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShot
       return;
     }
 
-    setIsGenerating(true);
-    try {
-      await generateSceneShots(selectedScene.id);
-    } finally {
-      setIsGenerating(false);
-    }
+    await generateSceneShots(selectedScene.id);
   }
 
   if (scenes.length === 0) {
@@ -106,9 +103,13 @@ export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShot
                   type="button"
                   className="rounded bg-black px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:bg-gray-300"
                   onClick={handleGenerateSceneShots}
-                  disabled={isGenerating}
+                  disabled={isGeneratingSceneShots && generatingSceneId === selectedScene.id}
                 >
-                  {isGenerating ? "生成中..." : sceneShots.length > 0 ? "重新生成该场景分镜" : "生成该场景分镜"}
+                  {isGeneratingSceneShots && generatingSceneId === selectedScene.id
+                    ? sceneShotsStep || "生成中..."
+                    : sceneShots.length > 0
+                      ? "重新生成该场景分镜"
+                      : "生成该场景分镜"}
                 </button>
                 <button
                   type="button"
@@ -178,6 +179,9 @@ export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShot
                 shots={sceneShots}
                 onPreviewImage={onPreviewImage}
                 onDeleteShot={() => {
+                  if (!window.confirm("确认删除这个分镜吗？")) {
+                    return;
+                  }
                   const currentIndex = sceneShots.findIndex((item) => item.id === selectedShot.id);
                   const fallbackShot = sceneShots[currentIndex + 1] ?? sceneShots[currentIndex - 1];
                   removeShot(selectedShot.id);

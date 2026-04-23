@@ -1,4 +1,4 @@
-import type { Character, Prop, Scene } from "../types.js";
+import type { Character, Prop, SceneDraft } from "../types.js";
 
 import { OpenAIScriptProvider } from "../providers/openai/scriptProvider.js";
 import { createTask, markTaskFailed, markTaskProgress, markTaskRunning, markTaskDone } from "../store/taskStore.js";
@@ -44,19 +44,24 @@ function setProjectCharacters(projectId: string, scriptText: string, characters:
   });
 }
 
-function setProjectScenes(projectId: string, scriptText: string, scenes: Scene[]) {
+function setProjectScenes(projectId: string, scriptText: string, scenes: SceneDraft[]) {
   const current = getProjectState(projectId);
   return setProjectState(projectId, {
     ...current,
     scriptText,
+    environments: scenes.map((scene) => ({
+      id: scene.id,
+      name: `${scene.name ?? "场景"}环境`,
+      desc: scene.environmentDesc ?? scene.desc,
+      referenceImages: [],
+      selectedReferenceImageId: undefined,
+    })),
     scenes: scenes.map((scene) => ({
       id: scene.id,
       name: scene.name,
       desc: scene.desc,
-      environmentDesc: scene.environmentDesc,
+      environmentId: scene.id,
       img: scene.img,
-      referenceImages: [],
-      selectedReferenceImageId: undefined,
       characterIds: scene.characterIds ?? [],
       propIds: scene.propIds ?? [],
     })),
@@ -101,16 +106,48 @@ export async function startScriptAnalysisTask(projectId: string, script: string)
   return taskId;
 }
 
+export async function startSceneShotsTask(projectId: string, sceneId: number) {
+  const taskId = createId();
+  createTask({ id: taskId, projectId, type: "scene_shots", input: { sceneId } });
+
+  void (async () => {
+    try {
+      markTaskRunning(projectId, taskId, 0.05);
+      const project = getProjectState(projectId);
+      const scene = project.scenes.find((item) => item.id === sceneId);
+      const environment = project.environments.find((item) => item.id === scene?.environmentId);
+      if (!scene) {
+        throw new Error("Scene not found");
+      }
+
+      markTaskProgress(projectId, taskId, 0.2, "正在分析当前场景分镜");
+      const characters = project.characters.filter((item) => (scene.characterIds ?? []).includes(item.id));
+      const props = project.props.filter((item) => (scene.propIds ?? []).includes(item.id));
+      const shots = await scriptProvider.analyzeSceneShots(project.scriptText, scene, characters, props, environment?.desc ?? scene.desc);
+
+      markTaskProgress(projectId, taskId, 0.85, "正在写入分镜");
+      replaceSceneShots(projectId, sceneId, shots);
+
+      markTaskDone(projectId, taskId, { sceneId, shotCount: shots.length });
+    } catch (error) {
+      markTaskFailed(projectId, taskId, error instanceof Error ? error.message : "生成分镜失败");
+    }
+  })();
+
+  return taskId;
+}
+
 export async function generateSceneShots(projectId: string, sceneId: number) {
   const project = getProjectState(projectId);
   const scene = project.scenes.find((item) => item.id === sceneId);
+  const environment = project.environments.find((item) => item.id === scene?.environmentId);
   if (!scene) {
     throw new Error("Scene not found");
   }
 
   const characters = project.characters.filter((item) => (scene.characterIds ?? []).includes(item.id));
   const props = project.props.filter((item) => (scene.propIds ?? []).includes(item.id));
-  const shots = await scriptProvider.analyzeSceneShots(project.scriptText, scene, characters, props);
+  const shots = await scriptProvider.analyzeSceneShots(project.scriptText, scene, characters, props, environment?.desc ?? scene.desc);
   replaceSceneShots(projectId, sceneId, shots);
   return shots;
 }

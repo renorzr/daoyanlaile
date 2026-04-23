@@ -8,10 +8,9 @@ export type ReferenceEntityPayload = {
 };
 
 export type ReferencePromptBody = {
-  entityType?: "character" | "scene" | "prop";
+  entityType?: "character" | "prop" | "environment";
   name?: string;
   desc?: string;
-  environmentDesc?: string;
   styleGuide?: string;
   characters?: ReferenceEntityPayload[];
   props?: ReferenceEntityPayload[];
@@ -86,20 +85,8 @@ function renderSceneDescription(desc: string, characters: ReferenceEntityPayload
   });
 }
 
-export function validateSceneReferenceBody(
-  characters: ReferenceEntityPayload[] = [],
-  props: ReferenceEntityPayload[] = [],
-  environmentDesc = "",
-) {
-  if (!String(environmentDesc).trim()) {
-    return "scene environment description is required";
-  }
-
-  return "";
-}
-
 export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
-  const { entityType, name = "", desc = "", environmentDesc = "", styleGuide } = body;
+  const { entityType, name = "", desc = "", styleGuide } = body;
   const styleLine = styleGuide?.trim() ? `整体美术风格：${styleGuide.trim()}` : "";
   const linkedProps = normalizeSceneEntities(body.props);
 
@@ -152,20 +139,24 @@ export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
     };
   }
 
-  return {
-    styleGuide,
-    shotText: [
-      styleLine,
-      `场景环境图，名称：${name}。`,
-      `环境描述：${environmentDesc}`,
-      "只表现环境本身，重点描述空间结构、地形、建筑、材质、光线、天气和氛围。",
-      "不要出现人物，不要出现道具主体，不要出现文字、标识或水印。",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    scene: environmentDesc,
-    characters: [],
-    props: [],
-    referenceImages: [],
-  };
+  if (entityType === "environment") {
+    return {
+      styleGuide,
+      shotText: [
+        styleLine,
+        `环境参考图，名称：${name}。`,
+        `环境描述：${desc}`,
+        "只表现环境本身，重点描述空间结构、地形、建筑、材质、光线、天气和氛围。",
+        "不要出现人物，不要出现道具主体，不要出现文字、标识或水印。",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      scene: desc,
+      characters: [],
+      props: [],
+      referenceImages: [],
+    };
+  }
+
+  throw new Error("Unsupported reference entity type");
 }

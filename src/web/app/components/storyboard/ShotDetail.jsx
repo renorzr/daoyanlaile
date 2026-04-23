@@ -8,12 +8,14 @@ import VideoPanel from "./VideoPanel.jsx";
 
 export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }) {
   const scenes = useStoryboardStore((state) => state.scenes);
+  const environments = useStoryboardStore((state) => state.environments);
   const characters = useStoryboardStore((state) => state.characters);
   const props = useStoryboardStore((state) => state.props);
   const updateShotScript = useStoryboardStore((state) => state.updateShotScript);
   const commitShotScript = useStoryboardStore((state) => state.commitShotScript);
   const updateShotCharacters = useStoryboardStore((state) => state.updateShotCharacters);
   const updateShotProps = useStoryboardStore((state) => state.updateShotProps);
+  const updateShotEnvironmentImages = useStoryboardStore((state) => state.updateShotEnvironmentImages);
   const shotIndex = shots.findIndex((item) => item.id === shot.id);
 
   const scene = scenes.find((item) => item.id === shot.sceneId);
@@ -21,7 +23,9 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
   const sceneProps = props.filter((item) => scene?.propIds?.includes(item.id));
   const relatedCharacters = characters.filter((item) => shot.characterIds.includes(item.id));
   const relatedProps = props.filter((item) => shot.propIds.includes(item.id));
-  const selectedSceneAsset = scene?.referenceImages?.find((asset) => asset.id === scene.selectedReferenceImageId);
+  const environment = environments.find((item) => item.id === scene?.environmentId);
+  const selectedSceneAsset = environment?.referenceImages?.find((asset) => asset.id === environment.selectedReferenceImageId);
+  const selectedEnvironmentAssets = (environment?.referenceImages ?? []).filter((asset) => shot.environmentImageIds.includes(asset.id));
 
   function toggleSelection(currentIds, id, onChange) {
     const next = currentIds.includes(id) ? currentIds.filter((item) => item !== id) : [...currentIds, id];
@@ -67,36 +71,6 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
       </section>
 
       <section>
-        <h3 className="mb-2 font-semibold">分镜画面描述</h3>
-        <div className="grid gap-3 lg:grid-cols-3">
-          <LabeledTextarea
-            label="参考图描述"
-            value={shot.referenceFrameDescription}
-            onCommit={(value) => {
-              updateShotScript(shot.id, "referenceFrameDescription", value);
-              commitShotScript(shot.id, "referenceFrameDescription");
-            }}
-          />
-          <LabeledTextarea
-            label="首帧描述"
-            value={shot.firstFrameDescription}
-            onCommit={(value) => {
-              updateShotScript(shot.id, "firstFrameDescription", value);
-              commitShotScript(shot.id, "firstFrameDescription");
-            }}
-          />
-          <LabeledTextarea
-            label="尾帧描述"
-            value={shot.lastFrameDescription}
-            onCommit={(value) => {
-              updateShotScript(shot.id, "lastFrameDescription", value);
-              commitShotScript(shot.id, "lastFrameDescription");
-            }}
-          />
-        </div>
-      </section>
-
-      <section>
         <h3 className="mb-2 font-semibold">场景环境</h3>
         <div className="flex items-start gap-3 max-md:flex-col">
           <button
@@ -106,13 +80,38 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
             disabled={!selectedSceneAsset}
           >
             {selectedSceneAsset ? (
-              <img src={selectedSceneAsset.url} alt={scene?.environmentDesc ?? scene?.desc ?? "scene"} className="h-full w-full object-contain" />
+              <img src={selectedSceneAsset.url} alt={environment?.name ?? scene?.name ?? "environment"} className="h-full w-full object-contain" />
             ) : (
               <span className="text-xs text-gray-400">暂无环境图</span>
             )}
           </button>
           <SceneSelector shot={shot} scene={scene} scenes={scenes} />
         </div>
+        {environment ? (
+          <div className="mt-3">
+            <div className="mb-2 text-sm font-medium">当前分镜使用的环境图</div>
+            <div className="grid gap-3 lg:grid-cols-3">
+              {(environment.referenceImages ?? []).map((asset) => {
+                const selected = shot.environmentImageIds.includes(asset.id);
+                return (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    className={`overflow-hidden rounded border ${selected ? "border-black ring-2 ring-black" : "border-gray-300"}`}
+                    onClick={() =>
+                      toggleSelection(shot.environmentImageIds, asset.id, (next) => updateShotEnvironmentImages(shot.id, next))
+                    }
+                  >
+                    {asset.url ? <img src={asset.url} alt={environment.name} className="aspect-video h-full w-full object-contain bg-gray-50" /> : <div className="flex aspect-video items-center justify-center bg-gray-100 text-xs text-gray-400">未完成</div>}
+                  </button>
+                );
+              })}
+            </div>
+            {selectedEnvironmentAssets.length === 0 ? <div className="mt-2 text-xs text-gray-500">未单独选择时，会默认使用环境主图。</div> : null}
+          </div>
+        ) : (
+          <div className="mt-2 text-xs text-gray-500">当前场景未关联环境。</div>
+        )}
       </section>
 
       <CharacterList characters={relatedCharacters} onPreviewImage={onPreviewImage} />
@@ -164,8 +163,8 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
         </div>
       </section>
 
-      <ImagePanel shot={shot} scene={scene} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
-      <VideoPanel shot={shot} scene={scene} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
+      <ImagePanel shot={shot} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
+      <VideoPanel shot={shot} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
     </div>
   );
 }

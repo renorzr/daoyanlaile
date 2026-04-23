@@ -22,13 +22,13 @@ async function hydrateAssetUrl<T extends Asset>(asset: T): Promise<T> {
 export function sanitizeProjectState(project: ProjectState): ProjectState {
   return {
     ...project,
+    environments: (project.environments ?? []).map((environment) => ({
+      ...environment,
+      referenceImages: (environment.referenceImages ?? []).map(stripAssetUrl),
+    })),
     characters: project.characters.map((character) => ({
       ...character,
       referenceImages: (character.referenceImages ?? []).map(stripAssetUrl),
-    })),
-    scenes: project.scenes.map((scene) => ({
-      ...scene,
-      referenceImages: (scene.referenceImages ?? []).map(stripAssetUrl),
     })),
     props: project.props.map((prop) => ({
       ...prop,
@@ -45,16 +45,16 @@ export function sanitizeProjectState(project: ProjectState): ProjectState {
 export async function hydrateProjectState(project: ProjectState): Promise<ProjectState> {
   return {
     ...project,
+    environments: await Promise.all(
+      (project.environments ?? []).map(async (environment) => ({
+        ...environment,
+        referenceImages: await Promise.all((environment.referenceImages ?? []).map(hydrateAssetUrl)),
+      })),
+    ),
     characters: await Promise.all(
       project.characters.map(async (character) => ({
         ...character,
         referenceImages: await Promise.all((character.referenceImages ?? []).map(hydrateAssetUrl)),
-      })),
-    ),
-    scenes: await Promise.all(
-      project.scenes.map(async (scene) => ({
-        ...scene,
-        referenceImages: await Promise.all((scene.referenceImages ?? []).map(hydrateAssetUrl)),
       })),
     ),
     props: await Promise.all(

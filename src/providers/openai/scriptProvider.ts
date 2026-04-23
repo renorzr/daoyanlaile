@@ -1,6 +1,6 @@
 import { assertProviderEnv, env } from "../../config/env.js";
 import type { ScriptProvider } from "../types.js";
-import type { Character, Prop, RoughScriptAnalysisResult, Scene, ScriptAnalysisResult, ShotDraft } from "../../types.js";
+import type { Character, Prop, RoughScriptAnalysisResult, Scene, SceneDraft, ScriptAnalysisResult, ShotDraft } from "../../types.js";
 import { openaiClient } from "./client.js";
 import { logModelResponse } from "../../utils/modelLog.js";
 
@@ -133,7 +133,7 @@ function normalizeCharacters(data: unknown): Character[] {
   });
 }
 
-function normalizeScenes(data: unknown): Scene[] {
+function normalizeScenes(data: unknown): SceneDraft[] {
   if (!Array.isArray(data)) {
     throw new Error("Scene analysis result is not an array");
   }
@@ -183,9 +183,9 @@ function normalizeShots(data: unknown): ShotDraft[] {
       description: String(record.description ?? record.text ?? ""),
       dialogue: String(record.dialogue ?? ""),
       camera: String(record.camera ?? ""),
-      referenceFrameDescription: String(record.referenceFrameDescription ?? record.referenceDescription ?? record.description ?? record.text ?? ""),
-      firstFrameDescription: String(record.firstFrameDescription ?? record.startFrameDescription ?? ""),
-      lastFrameDescription: String(record.lastFrameDescription ?? record.endFrameDescription ?? ""),
+      referenceFrameDescription: String(record.referenceFrameDescription ?? ""),
+      firstFrameDescription: String(record.firstFrameDescription ?? ""),
+      lastFrameDescription: String(record.lastFrameDescription ?? ""),
       sceneId: Number(record.sceneId ?? 1),
       characterIds: Array.isArray(record.characterIds) ? record.characterIds.map((value) => Number(value)) : [],
       propIds: Array.isArray(record.propIds) ? record.propIds.map((value) => Number(value)) : [],
@@ -284,12 +284,7 @@ export class OpenAIScriptProvider implements ScriptProvider {
     return normalizeCharacters((parsed as Record<string, unknown>).characters ?? []);
   }
 
-  async analyzePropsDetailed(
-    script: string,
-    roughProps: Prop[],
-    roughCharacters: Character[],
-    roughScenes: Scene[],
-  ): Promise<Prop[]> {
+  async analyzePropsDetailed(script: string, roughProps: Prop[], roughCharacters: Character[], roughScenes: SceneDraft[]): Promise<Prop[]> {
     assertProviderEnv("OPENAI_API_KEY", env.openaiApiKey);
     const parsed = await requestJson(
       "你是短剧导演助理。请基于给定剧本、粗拆解道具、人物草稿和场景草稿，细化道具描述，并严格返回 JSON，格式为 {\"props\":[...] }。每个 prop 必须包含 id,name,desc。desc 必须是已经完成的影视美术设定描述，不要输出元指令，不要使用‘请设计’、‘需要体现’、‘应突出’之类措辞。每个道具描述要尽量结合剧本时代背景、人物身份和剧情用途，描述其时代风格、材质、外观形制、新旧状态、携带方式或使用场景，至少覆盖其中三项。不要只写泛称，例如不要只写‘剑’、‘笔记本’、‘包袱’。不要输出 markdown，不要输出额外解释。",
@@ -300,7 +295,7 @@ export class OpenAIScriptProvider implements ScriptProvider {
     return normalizeProps((parsed as Record<string, unknown>).props ?? []);
   }
 
-  async analyzeScenes(script: string, roughScenes: Scene[], characters: Character[], props: Prop[]): Promise<Scene[]> {
+  async analyzeScenes(script: string, roughScenes: SceneDraft[], characters: Character[], props: Prop[]): Promise<SceneDraft[]> {
     assertProviderEnv("OPENAI_API_KEY", env.openaiApiKey);
     const parsed = await requestJson(
       "你是短剧导演助理。请基于给定剧本、场景草稿、已入库人物和道具，补完场景分析，并严格返回 JSON，格式为 {\"scenes\":[...] }。每个 scene 必须包含 id,name,desc,environmentDesc,characterIds,propIds。desc 表示场景整体描述；environmentDesc 表示纯环境描述，用于生成场景环境图，只描述环境空间、地形、建筑、材质、光线、天气和氛围，不要把人物动作写进去。characterIds 和 propIds 必须从给定人物和道具 id 中选择，填写该场景里明确出现、需要出现或构成关键动作关系的人物与道具。不要输出 markdown，不要输出额外解释。",
@@ -311,12 +306,12 @@ export class OpenAIScriptProvider implements ScriptProvider {
     return normalizeScenes((parsed as Record<string, unknown>).scenes ?? []);
   }
 
-  async analyzeSceneShots(script: string, scene: Scene, characters: Character[], props: Prop[]): Promise<ShotDraft[]> {
+  async analyzeSceneShots(script: string, scene: Scene, characters: Character[], props: Prop[], sceneEnvironment = ""): Promise<ShotDraft[]> {
     assertProviderEnv("OPENAI_API_KEY", env.openaiApiKey);
     const allowedCharacterIds = new Set(characters.map((item) => item.id));
     const allowedPropIds = new Set(props.map((item) => item.id));
     const parsed = await requestJson(
-      "你是短剧导演助理。请只为当前这个单独场景拆解分镜，并严格返回 JSON，格式为 {\"shots\":[...] }。每个 shot 必须包含 id,description,dialogue,camera,referenceFrameDescription,firstFrameDescription,lastFrameDescription,sceneId,characterIds,propIds。referenceFrameDescription 表示该分镜最有代表性的一帧，firstFrameDescription 表示该分镜动作开始时的画面，lastFrameDescription 表示该分镜动作结束时的画面。三种画面描述都必须可视化、适合直接用于生图，且不要把人物对白写进画面描述。sceneId 必须等于给定场景 id。characterIds 和 propIds 只能从给定场景已关联的人物和道具中选择。禁止输出属于其他场景的镜头，禁止引用当前场景之后才发生的事件，禁止补写后续剧情。只根据当前场景描述、当前场景人物、当前场景道具来拆分镜头；如果信息不足，也只能拆当前场景内部成立的镜头，不要扩写别的场景。不要输出 markdown，不要输出额外解释。",
+      "你是短剧导演助理。请只为当前这个单独场景拆解分镜，并严格返回 JSON，格式为 {\"shots\":[...] }。每个 shot 必须包含 id,description,dialogue,camera,sceneId,characterIds,propIds。不要输出 referenceFrameDescription、firstFrameDescription、lastFrameDescription，也不要生成任何参考图、首帧、尾帧描述。description 和 camera 只允许写当前镜头画面中真实可见、可拍到的内容，不要写镜头外事物、人物内心、背景设定、后续动作、未来事件或不在画面里的信息。sceneId 必须等于给定场景 id。characterIds 和 propIds 只能从给定场景已关联的人物和道具中选择。禁止输出属于其他场景的镜头，禁止引用当前场景之后才发生的事件，禁止补写后续剧情。只根据当前场景描述、当前场景人物、当前场景道具来拆分镜头；如果信息不足，也只能拆当前场景内部成立的镜头，不要扩写别的场景。不要输出 markdown，不要输出额外解释。",
       JSON.stringify({
         scene,
         characters,
@@ -324,7 +319,7 @@ export class OpenAIScriptProvider implements ScriptProvider {
         currentSceneContext: {
           sceneName: scene.name,
           sceneDescription: scene.desc,
-          sceneEnvironment: scene.environmentDesc,
+          sceneEnvironment,
         },
       }),
       "scene-shot-analysis",

@@ -3,7 +3,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { touchProject } from "../db/projectsIndex.js";
 import { hydrateProjectState } from "../services/assetModel.js";
-import { getProjectState, setProjectState } from "../store/projectStore.js";
+import { createProjectShot, getProjectState, setProjectState } from "../store/projectStore.js";
 import type { Asset, ProjectState } from "../types.js";
 
 type EditorQuery = { projectId?: string };
@@ -11,12 +11,14 @@ type EditorQuery = { projectId?: string };
 type EditorRequest = FastifyRequest;
 type EditorReply = FastifyReply;
 type EditorApply = (project: ProjectState, request: EditorRequest, reply: EditorReply) => ProjectState | undefined;
+type ShotImageType = "reference" | "first_frame" | "last_frame";
 
 function cloneProject(project: ProjectState): ProjectState {
   return {
     ...project,
+    environments: (project.environments ?? []).map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
     characters: project.characters.map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
-    scenes: project.scenes.map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
+    scenes: project.scenes.map((item) => ({ ...item })),
     props: project.props.map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
     shots: project.shots.map((item) => ({ ...item, images: [...(item.images ?? [])], videos: [...(item.videos ?? [])] })),
   };
@@ -26,8 +28,8 @@ function getAssetCollection(project: ProjectState, entityType: string, entityId:
   if (entityType === "character") {
     return project.characters.find((item) => item.id === entityId)?.referenceImages;
   }
-  if (entityType === "scene") {
-    return project.scenes.find((item) => item.id === entityId)?.referenceImages;
+  if (entityType === "environment") {
+    return project.environments.find((item) => item.id === entityId)?.referenceImages;
   }
   if (entityType === "prop") {
     return project.props.find((item) => item.id === entityId)?.referenceImages;
@@ -42,8 +44,8 @@ function getAssetCollection(project: ProjectState, entityType: string, entityId:
 function updateAssetInProject(project: ProjectState, assetId: string, updater: (asset: Asset) => Asset) {
   const nextProject = cloneProject(project);
   const collections = [
+    ...(nextProject.environments ?? []).map((item) => item.referenceImages ?? []),
     ...nextProject.characters.map((item) => item.referenceImages ?? []),
-    ...nextProject.scenes.map((item) => item.referenceImages ?? []),
     ...nextProject.props.map((item) => item.referenceImages ?? []),
     ...nextProject.shots.map((item) => item.images ?? []),
     ...nextProject.shots.map((item) => item.videos ?? []),
@@ -66,7 +68,7 @@ function removeAssetFromProject(project: ProjectState, assetId: string) {
     item.referenceImages = (item.referenceImages ?? []).filter((asset) => asset.id !== assetId);
     if (item.selectedReferenceImageId === assetId) item.selectedReferenceImageId = undefined;
   });
-  nextProject.scenes.forEach((item) => {
+  (nextProject.environments ?? []).forEach((item) => {
     item.referenceImages = (item.referenceImages ?? []).filter((asset) => asset.id !== assetId);
     if (item.selectedReferenceImageId === assetId) item.selectedReferenceImageId = undefined;
   });
@@ -83,6 +85,43 @@ function removeAssetFromProject(project: ProjectState, assetId: string) {
     if (shot.selectedVideoId === assetId) shot.selectedVideoId = undefined;
   });
   return nextProject;
+}
+
+function moveShotImageType(project: ProjectState, shotId: number, assetId: string, targetType: ShotImageType, reply: EditorReply) {
+  const shot = project.shots.find((item) => item.id === shotId);
+  if (!shot) {
+    reply.code(404).send({ error: "Shot not found" });
+    return undefined;
+  }
+
+  const asset = (shot.images ?? []).find((item) => item.id === assetId);
+  if (!asset) {
+    reply.code(400).send({ error: "assetId is required" });
+    return undefined;
+  }
+
+  if (asset.status !== "done") {
+    reply.code(400).send({ error: "只能应用已完成的图片" });
+    return undefined;
+  }
+
+  const nextProject = cloneProject(project);
+  return {
+    ...nextProject,
+    shots: nextProject.shots.map((item) => {
+      if (item.id !== shotId) {
+        return item;
+      }
+
+      return {
+        ...item,
+        images: (item.images ?? []).map((image) => (image.id === assetId ? { ...image, shotImageType: targetType } : image)),
+        selectedReferenceImageId: targetType === "reference" ? assetId : item.selectedReferenceImageId === assetId ? undefined : item.selectedReferenceImageId,
+        selectedFirstFrameImageId: targetType === "first_frame" ? assetId : item.selectedFirstFrameImageId === assetId ? undefined : item.selectedFirstFrameImageId,
+        selectedLastFrameImageId: targetType === "last_frame" ? assetId : item.selectedLastFrameImageId === assetId ? undefined : item.selectedLastFrameImageId,
+      };
+    }),
+  };
 }
 
 function withProject(apply: EditorApply) {
@@ -135,6 +174,24 @@ export async function registerEditorRoutes(app: FastifyInstance) {
         ...project,
         scenes: project.scenes.map((item) =>
           item.id === sceneId ? { ...item, ...(request.body as Record<string, unknown>), id: item.id } : item,
+        ),
+      };
+    }),
+  );
+
+  app.patch<{ Querystring: EditorQuery; Params: { id: string }; Body: Record<string, unknown> }>(
+    "/api/environments/:id",
+    withProject((project, request, reply) => {
+      const environmentId = Number((request.params as { id: string }).id);
+      const environment = (project.environments ?? []).find((item) => item.id === environmentId);
+      if (!environment) {
+        reply.code(404).send({ error: "Environment not found" });
+        return undefined;
+      }
+      return {
+        ...project,
+        environments: (project.environments ?? []).map((item) =>
+          item.id === environmentId ? { ...item, ...(request.body as Record<string, unknown>), id: item.id } : item,
         ),
       };
     }),
@@ -224,49 +281,25 @@ export async function registerEditorRoutes(app: FastifyInstance) {
     }),
   );
 
-  app.post<{ Querystring: EditorQuery; Body: { sceneId?: number } }>(
-    "/api/shots",
-    withProject((project, request, reply) => {
-      const sceneId = Number((request.body as { sceneId?: number } | undefined)?.sceneId);
-      const scene = project.scenes.find((item) => item.id === sceneId);
-      if (!scene) {
-          reply.code(400).send({ error: "sceneId is required" });
-          return undefined;
-      }
-      const nextId = project.shots.reduce((max, shot) => Math.max(max, Number(shot.id) || 0), 0) + 1;
-      const nextOrder = project.shots.filter((shot) => shot.sceneId === sceneId).length + 1;
-      return {
-        ...project,
-        shots: [
-          ...project.shots,
-          {
-            id: nextId,
-            order: nextOrder,
-            description: "",
-            dialogue: "",
-            camera: "",
-            referenceFrameDescription: "",
-            firstFrameDescription: "",
-            lastFrameDescription: "",
-            sceneId,
-            characterIds: scene.characterIds ?? [],
-            propIds: scene.propIds ?? [],
-            images: [],
-            videos: [],
-            selectedReferenceImageId: undefined,
-            selectedVideoId: undefined,
-            selectedFirstFrameImageId: undefined,
-            selectedLastFrameImageId: undefined,
-            videoMode: "std",
-            videoDuration: "5",
-            videoAspectRatio: "16:9",
-            videoSound: "off",
-            videoPrompt: "",
-          },
-        ],
-      };
-    }),
-  );
+  app.post<{ Querystring: EditorQuery; Body: { sceneId?: number } }>("/api/shots", async (request, reply) => {
+    const projectId = request.query.projectId;
+    if (!projectId) {
+      return reply.code(400).send({ error: "projectId is required" });
+    }
+
+    const sceneId = Number((request.body as { sceneId?: number } | undefined)?.sceneId);
+    if (!Number.isFinite(sceneId) || sceneId <= 0) {
+      return reply.code(400).send({ error: "sceneId is required" });
+    }
+
+    try {
+      touchProject(projectId);
+      return reply.send(await hydrateProjectState(createProjectShot(projectId, sceneId)));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to create shot";
+      return reply.code(message === "Scene not found" ? 404 : 400).send({ error: message });
+    }
+  });
 
   app.patch<{ Querystring: EditorQuery; Params: { id: string }; Body: Record<string, unknown> }>(
     "/api/shots/:id",
@@ -337,6 +370,29 @@ export async function registerEditorRoutes(app: FastifyInstance) {
     }),
   );
 
+  app.put<{ Querystring: EditorQuery; Params: { id: string }; Body: { assetIds?: string[] } }>(
+    "/api/shots/:id/environment-images",
+    withProject((project, request, reply) => {
+      const shotId = Number((request.params as { id: string }).id);
+      const body = request.body as { assetIds?: string[] } | undefined;
+      const shot = project.shots.find((item) => item.id === shotId);
+      if (!shot) {
+        reply.code(404).send({ error: "Shot not found" });
+        return undefined;
+      }
+
+      const scene = project.scenes.find((item) => item.id === shot.sceneId);
+      const environment = (project.environments ?? []).find((item) => item.id === scene?.environmentId);
+      const validAssetIds = new Set((environment?.referenceImages ?? []).map((asset) => asset.id));
+      const nextAssetIds = (body?.assetIds ?? []).filter((assetId) => validAssetIds.has(assetId));
+
+      return {
+        ...project,
+        shots: project.shots.map((item) => (item.id === shotId ? { ...item, environmentImageIds: nextAssetIds } : item)),
+      };
+    }),
+  );
+
   const moveShot = (direction: "up" | "down") =>
     withProject((project, request, reply) => {
       const shotId = Number((request.params as { id: string }).id);
@@ -402,17 +458,24 @@ export async function registerEditorRoutes(app: FastifyInstance) {
   );
 
   app.post<{ Querystring: EditorQuery; Params: { id: string }; Body: { assetId?: string } }>(
-    "/api/scenes/:id/select-reference",
+    "/api/environments/:id/select-reference",
     withProject((project, request, reply) => {
-      const sceneId = Number((request.params as { id: string }).id);
-      const body = request.body as { assetId?: string } | undefined;
-      if (!project.scenes.some((scene) => scene.id === sceneId)) {
-        reply.code(404).send({ error: "Scene not found" });
+      const environmentId = Number((request.params as { id: string }).id);
+      const assetId = (request.body as { assetId?: string } | undefined)?.assetId;
+      const environment = (project.environments ?? []).find((item) => item.id === environmentId);
+      if (!environment) {
+        reply.code(404).send({ error: "Environment not found" });
+        return undefined;
+      }
+      if (!assetId || !(environment.referenceImages ?? []).some((asset) => asset.id === assetId)) {
+        reply.code(400).send({ error: "assetId is required" });
         return undefined;
       }
       return {
         ...project,
-        scenes: project.scenes.map((scene) => (scene.id === sceneId ? { ...scene, selectedReferenceImageId: body?.assetId } : scene)),
+        environments: (project.environments ?? []).map((item) =>
+          item.id === environmentId ? { ...item, selectedReferenceImageId: assetId } : item,
+        ),
       };
     }),
   );
@@ -453,15 +516,12 @@ export async function registerEditorRoutes(app: FastifyInstance) {
     "/api/shots/:id/select-reference-image",
     withProject((project, request, reply) => {
       const shotId = Number((request.params as { id: string }).id);
-      const body = request.body as { assetId?: string } | undefined;
-      if (!project.shots.some((shot) => shot.id === shotId)) {
-        reply.code(404).send({ error: "Shot not found" });
+      const assetId = (request.body as { assetId?: string } | undefined)?.assetId;
+      if (!assetId) {
+        reply.code(400).send({ error: "assetId is required" });
         return undefined;
       }
-      return {
-        ...project,
-        shots: project.shots.map((shot) => (shot.id === shotId ? { ...shot, selectedReferenceImageId: body?.assetId } : shot)),
-      };
+      return moveShotImageType(project, shotId, assetId, "reference", reply);
     }),
   );
 
@@ -469,15 +529,12 @@ export async function registerEditorRoutes(app: FastifyInstance) {
     "/api/shots/:id/select-first-frame",
     withProject((project, request, reply) => {
       const shotId = Number((request.params as { id: string }).id);
-      const body = request.body as { assetId?: string } | undefined;
-      if (!project.shots.some((shot) => shot.id === shotId)) {
-        reply.code(404).send({ error: "Shot not found" });
+      const assetId = (request.body as { assetId?: string } | undefined)?.assetId;
+      if (!assetId) {
+        reply.code(400).send({ error: "assetId is required" });
         return undefined;
       }
-      return {
-        ...project,
-        shots: project.shots.map((shot) => (shot.id === shotId ? { ...shot, selectedFirstFrameImageId: body?.assetId } : shot)),
-      };
+      return moveShotImageType(project, shotId, assetId, "first_frame", reply);
     }),
   );
 
@@ -485,15 +542,12 @@ export async function registerEditorRoutes(app: FastifyInstance) {
     "/api/shots/:id/select-last-frame",
     withProject((project, request, reply) => {
       const shotId = Number((request.params as { id: string }).id);
-      const body = request.body as { assetId?: string } | undefined;
-      if (!project.shots.some((shot) => shot.id === shotId)) {
-        reply.code(404).send({ error: "Shot not found" });
+      const assetId = (request.body as { assetId?: string } | undefined)?.assetId;
+      if (!assetId) {
+        reply.code(400).send({ error: "assetId is required" });
         return undefined;
       }
-      return {
-        ...project,
-        shots: project.shots.map((shot) => (shot.id === shotId ? { ...shot, selectedLastFrameImageId: body?.assetId } : shot)),
-      };
+      return moveShotImageType(project, shotId, assetId, "last_frame", reply);
     }),
   );
 

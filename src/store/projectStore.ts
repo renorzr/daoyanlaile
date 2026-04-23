@@ -10,12 +10,12 @@ function now() {
   return Date.now();
 }
 
-function mapRowsById(rows: Array<Record<string, number>>, keyField: string, valueField: string) {
-  const map = new Map();
+function mapRowsById<T extends number | string>(rows: Array<Record<string, number | string>>, keyField: string, valueField: string) {
+  const map = new Map<number, T[]>();
   for (const row of rows) {
-    const key = row[keyField];
+    const key = Number(row[keyField]);
     const current = map.get(key) ?? [];
-    current.push(row[valueField]);
+    current.push(row[valueField] as T);
     map.set(key, current);
   }
   return map;
@@ -69,13 +69,13 @@ function patchAssets(list: Asset[], assetId: string, patch: Partial<Pick<Asset, 
 function patchAssetInProject(project: ProjectState, assetId: string, patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress">>) {
   return {
     ...project,
+    environments: (project.environments ?? []).map((environment) => ({
+      ...environment,
+      referenceImages: patchAssets(environment.referenceImages ?? [], assetId, patch),
+    })),
     characters: project.characters.map((character) => ({
       ...character,
       referenceImages: patchAssets(character.referenceImages ?? [], assetId, patch),
-    })),
-    scenes: project.scenes.map((scene) => ({
-      ...scene,
-      referenceImages: patchAssets(scene.referenceImages ?? [], assetId, patch),
     })),
     props: project.props.map((prop) => ({
       ...prop,
@@ -91,24 +91,24 @@ function patchAssetInProject(project: ProjectState, assetId: string, patch: Part
 
 function patchEntitySelectedReferenceInProject(
   project: ProjectState,
-  entityType: "character" | "scene" | "prop",
+  entityType: "environment" | "character" | "prop",
   entityId: number,
   assetId: string,
 ) {
+  if (entityType === "environment") {
+    return {
+      ...project,
+      environments: (project.environments ?? []).map((environment) =>
+        environment.id === entityId ? { ...environment, selectedReferenceImageId: environment.selectedReferenceImageId ?? assetId } : environment,
+      ),
+    };
+  }
+
   if (entityType === "character") {
     return {
       ...project,
       characters: project.characters.map((character) =>
         character.id === entityId ? { ...character, selectedReferenceImageId: character.selectedReferenceImageId ?? assetId } : character,
-      ),
-    };
-  }
-
-  if (entityType === "scene") {
-    return {
-      ...project,
-      scenes: project.scenes.map((scene) =>
-        scene.id === entityId ? { ...scene, selectedReferenceImageId: scene.selectedReferenceImageId ?? assetId } : scene,
       ),
     };
   }
@@ -122,6 +122,20 @@ function patchEntitySelectedReferenceInProject(
 }
 
 function appendAssetToProject(project: ProjectState, entityType: string, entityId: number, assetType: string, asset: Asset) {
+  if (entityType === "environment") {
+    return {
+      ...project,
+      environments: (project.environments ?? []).map((environment) =>
+        environment.id === entityId
+          ? {
+              ...environment,
+              referenceImages: [...(environment.referenceImages ?? []), asset],
+            }
+          : environment,
+      ),
+    };
+  }
+
   if (entityType === "character") {
     return {
       ...project,
@@ -132,20 +146,6 @@ function appendAssetToProject(project: ProjectState, entityType: string, entityI
               referenceImages: [...(character.referenceImages ?? []), asset],
             }
           : character,
-      ),
-    };
-  }
-
-  if (entityType === "scene") {
-    return {
-      ...project,
-      scenes: project.scenes.map((scene) =>
-        scene.id === entityId
-          ? {
-              ...scene,
-              referenceImages: [...(scene.referenceImages ?? []), asset],
-            }
-          : scene,
       ),
     };
   }
@@ -213,14 +213,31 @@ function aggregateProjectState(projectId: string): ProjectState {
     "shotId",
     "propId",
   );
+  const shotEnvironmentImages = mapRowsById(
+    db.prepare("SELECT shot_id as shotId, asset_id as assetId FROM shot_environment_images ORDER BY sort_order ASC").all() as Array<Record<string, number | string>>,
+    "shotId",
+    "assetId",
+  );
 
+  const environmentReferenceAssets = loadAssets(db, "environment", "reference");
   const characterReferenceAssets = loadAssets(db, "character", "reference");
-  const sceneReferenceAssets = loadAssets(db, "scene", "reference");
   const propReferenceAssets = loadAssets(db, "prop", "reference");
   const shotReferenceAssets = loadAssets(db, "shot", "shot_reference");
   const shotFirstFrameAssets = loadAssets(db, "shot", "shot_first_frame");
   const shotLastFrameAssets = loadAssets(db, "shot", "shot_last_frame");
   const shotVideoAssets = loadAssets(db, "shot", "generated_video");
+
+  const environments = (
+    db
+      .prepare("SELECT id, name, desc, selected_reference_asset_id as selectedReferenceAssetId FROM environments ORDER BY id ASC")
+      .all() as Array<{ id: number; name: string; desc: string; selectedReferenceAssetId?: string }>
+  ).map((row) => ({
+    id: row.id,
+    name: row.name,
+    desc: row.desc,
+    referenceImages: environmentReferenceAssets.get(row.id) ?? [],
+    selectedReferenceImageId: row.selectedReferenceAssetId ?? undefined,
+  }));
 
   const characters = (
     db
@@ -230,26 +247,22 @@ function aggregateProjectState(projectId: string): ProjectState {
       id: row.id,
       name: row.name,
       desc: row.desc,
-      propIds: characterProps.get(row.id) ?? [],
+      propIds: (characterProps.get(row.id) ?? []) as number[],
       referenceImages: characterReferenceAssets.get(row.id) ?? [],
       selectedReferenceImageId: row.selectedReferenceAssetId ?? undefined,
     }));
 
   const scenes = (
     db
-      .prepare(
-        "SELECT id, name, desc, environment_desc as environmentDesc, selected_reference_asset_id as selectedReferenceAssetId FROM scenes ORDER BY id ASC",
-      )
-      .all() as Array<{ id: number; name: string; desc: string; environmentDesc: string; selectedReferenceAssetId?: string }>
+      .prepare("SELECT id, name, desc, environment_desc as environmentDesc, environment_id as environmentId FROM scenes ORDER BY id ASC")
+      .all() as Array<{ id: number; name: string; desc: string; environmentDesc: string; environmentId?: number }>
   ).map((row) => ({
       id: row.id,
       name: row.name,
       desc: row.desc,
-      environmentDesc: row.environmentDesc,
-      characterIds: sceneCharacters.get(row.id) ?? [],
-      propIds: sceneProps.get(row.id) ?? [],
-      referenceImages: sceneReferenceAssets.get(row.id) ?? [],
-      selectedReferenceImageId: row.selectedReferenceAssetId ?? undefined,
+      environmentId: row.environmentId ?? undefined,
+      characterIds: (sceneCharacters.get(row.id) ?? []) as number[],
+      propIds: (sceneProps.get(row.id) ?? []) as number[],
     }));
 
   const props = (
@@ -275,6 +288,9 @@ function aggregateProjectState(projectId: string): ProjectState {
               selected_first_frame_asset_id as selectedFirstFrameImageId,
               selected_last_frame_asset_id as selectedLastFrameImageId,
               selected_video_asset_id as selectedVideoId,
+              use_last_frame_as_first_frame_reference as useLastFrameAsFirstFrameReference,
+              use_first_frame_as_last_frame_reference as useFirstFrameAsLastFrameReference,
+              video_image_mode as videoImageMode,
               video_prompt as videoPrompt,
               video_mode as videoMode,
               video_duration as videoDuration,
@@ -297,6 +313,9 @@ function aggregateProjectState(projectId: string): ProjectState {
       selectedFirstFrameImageId?: string;
       selectedLastFrameImageId?: string;
       selectedVideoId?: string;
+      useLastFrameAsFirstFrameReference: number;
+      useFirstFrameAsLastFrameReference: number;
+      videoImageMode: string;
       videoPrompt: string;
       videoMode: string;
       videoDuration: string;
@@ -315,6 +334,7 @@ function aggregateProjectState(projectId: string): ProjectState {
       sceneId: row.sceneId,
       characterIds: shotCharacters.get(row.id) ?? [],
       propIds: shotProps.get(row.id) ?? [],
+      environmentImageIds: (shotEnvironmentImages.get(row.id) ?? []) as string[],
       images: [
         ...(shotReferenceAssets.get(row.id) ?? []),
         ...(shotFirstFrameAssets.get(row.id) ?? []),
@@ -325,6 +345,9 @@ function aggregateProjectState(projectId: string): ProjectState {
       selectedVideoId: row.selectedVideoId ?? undefined,
       selectedFirstFrameImageId: row.selectedFirstFrameImageId ?? undefined,
       selectedLastFrameImageId: row.selectedLastFrameImageId ?? undefined,
+      useLastFrameAsFirstFrameReference: Boolean(row.useLastFrameAsFirstFrameReference),
+      useFirstFrameAsLastFrameReference: Boolean(row.useFirstFrameAsLastFrameReference),
+      videoImageMode: row.videoImageMode === "frame_pair" ? "frame_pair" : "reference",
       videoMode: row.videoMode === "pro" ? "pro" : "std",
       videoDuration: row.videoDuration,
       videoAspectRatio: row.videoAspectRatio === "9:16" || row.videoAspectRatio === "1:1" ? row.videoAspectRatio : "16:9",
@@ -335,6 +358,7 @@ function aggregateProjectState(projectId: string): ProjectState {
   return {
     scriptText: meta?.scriptText ?? "",
     styleGuide: meta?.styleGuide ?? "",
+    environments,
     characters,
     scenes,
     props,
@@ -349,9 +373,11 @@ function clearProjectData(db: Database.Database) {
     DELETE FROM character_props;
     DELETE FROM shot_characters;
     DELETE FROM shot_props;
+    DELETE FROM shot_environment_images;
     DELETE FROM assets;
     DELETE FROM shots;
     DELETE FROM scenes;
+    DELETE FROM environments;
     DELETE FROM characters;
     DELETE FROM props;
   `);
@@ -372,8 +398,8 @@ function insertBaseEntities(
   mapRow: (row: any, index: number) => Record<string, unknown>,
 ) {
   const statement = db.prepare(
-    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, " : ""}selected_reference_asset_id, created_at, updated_at)
-     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
+    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, environment_id, " : ""}selected_reference_asset_id, created_at, updated_at)
+     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, @environmentId, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
   );
   rows.forEach((row, index) => statement.run(mapRow(row, index)));
 }
@@ -395,6 +421,83 @@ function insertRelations(
   });
 }
 
+function refreshProjectCache(projectId: string) {
+  const project = aggregateProjectState(projectId);
+  projectCache.set(projectId, project);
+  return project;
+}
+
+function insertShotRelations(db: Database.Database, shotId: number, characterIds: number[], propIds: number[]) {
+  const insertShotCharacterStmt = db.prepare(
+    "INSERT INTO shot_characters (shot_id, character_id, sort_order) VALUES (@shotId, @characterId, @sortOrder)",
+  );
+  const insertShotPropStmt = db.prepare(
+    "INSERT INTO shot_props (shot_id, prop_id, sort_order) VALUES (@shotId, @propId, @sortOrder)",
+  );
+
+  characterIds.forEach((characterId, index) => {
+    insertShotCharacterStmt.run({ shotId, characterId, sortOrder: index + 1 });
+  });
+  propIds.forEach((propId, index) => {
+    insertShotPropStmt.run({ shotId, propId, sortOrder: index + 1 });
+  });
+}
+
+function insertShotEnvironmentImages(db: Database.Database, shotId: number, assetIds: string[]) {
+  const stmt = db.prepare("INSERT INTO shot_environment_images (shot_id, asset_id, sort_order) VALUES (@shotId, @assetId, @sortOrder)");
+  assetIds.forEach((assetId, index) => {
+    stmt.run({ shotId, assetId, sortOrder: index + 1 });
+  });
+}
+
+function insertShotRecord(
+  db: Database.Database,
+  input: Omit<ProjectState["shots"][number], "id" | "images" | "videos"> & { order: number },
+) {
+  const result = db.prepare(
+    `INSERT INTO shots (
+      scene_id, sort_order, description, dialogue, camera,
+      reference_frame_description, first_frame_description, last_frame_description,
+      selected_reference_asset_id, selected_first_frame_asset_id, selected_last_frame_asset_id, selected_video_asset_id,
+      use_last_frame_as_first_frame_reference, use_first_frame_as_last_frame_reference,
+      video_image_mode, video_prompt, video_mode, video_duration, video_aspect_ratio, video_sound,
+      created_at, updated_at
+    ) VALUES (
+      @sceneId, @sortOrder, @description, @dialogue, @camera,
+      @referenceFrameDescription, @firstFrameDescription, @lastFrameDescription,
+      @selectedReferenceImageId, @selectedFirstFrameImageId, @selectedLastFrameImageId, @selectedVideoId,
+      @useLastFrameAsFirstFrameReference, @useFirstFrameAsLastFrameReference,
+      @videoImageMode, @videoPrompt, @videoMode, @videoDuration, @videoAspectRatio, @videoSound,
+      @createdAt, @updatedAt
+    )`,
+  ).run({
+    sceneId: input.sceneId,
+    sortOrder: input.order,
+    description: input.description ?? "",
+    dialogue: input.dialogue ?? "",
+    camera: input.camera ?? "",
+    referenceFrameDescription: input.referenceFrameDescription ?? "",
+    firstFrameDescription: input.firstFrameDescription ?? "",
+    lastFrameDescription: input.lastFrameDescription ?? "",
+    selectedReferenceImageId: input.selectedReferenceImageId ?? null,
+    selectedFirstFrameImageId: input.selectedFirstFrameImageId ?? null,
+    selectedLastFrameImageId: input.selectedLastFrameImageId ?? null,
+    selectedVideoId: input.selectedVideoId ?? null,
+    useLastFrameAsFirstFrameReference: input.useLastFrameAsFirstFrameReference ? 1 : 0,
+    useFirstFrameAsLastFrameReference: input.useFirstFrameAsLastFrameReference ? 1 : 0,
+    videoImageMode: input.videoImageMode === "frame_pair" ? "frame_pair" : "reference",
+    videoPrompt: input.videoPrompt ?? "",
+    videoMode: input.videoMode === "pro" ? "pro" : "std",
+    videoDuration: input.videoDuration ?? "5",
+    videoAspectRatio: input.videoAspectRatio === "9:16" || input.videoAspectRatio === "1:1" ? input.videoAspectRatio : "16:9",
+    videoSound: input.videoSound === "on" ? "on" : "off",
+    createdAt: now(),
+    updatedAt: now(),
+  });
+
+  return Number(result.lastInsertRowid);
+}
+
 export function getProjectState(projectId: string) {
   const cached = projectCache.get(projectId);
   if (cached) {
@@ -404,6 +507,57 @@ export function getProjectState(projectId: string) {
   const project = aggregateProjectState(projectId);
   projectCache.set(projectId, project);
   return project;
+}
+
+export function createProjectShot(projectId: string, sceneId: number) {
+  const project = getProjectState(projectId);
+  const scene = project.scenes.find((item) => item.id === sceneId);
+  if (!scene) {
+    throw new Error("Scene not found");
+  }
+  const defaultEnvironmentImageIds = scene.environmentId
+    ? (() => {
+        const environment = project.environments.find((item) => item.id === scene.environmentId);
+        return environment?.selectedReferenceImageId ? [environment.selectedReferenceImageId] : [];
+      })()
+    : [];
+
+  const db = getProjectDb(projectId);
+  const transaction = db.transaction(() => {
+    const row = db
+      .prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 as nextOrder FROM shots WHERE scene_id = ?")
+      .get(sceneId) as { nextOrder: number };
+    const shotId = insertShotRecord(db, {
+      order: row.nextOrder,
+      description: "",
+      dialogue: "",
+      camera: "",
+      referenceFrameDescription: "",
+      firstFrameDescription: "",
+      lastFrameDescription: "",
+      sceneId,
+      characterIds: scene.characterIds ?? [],
+      propIds: scene.propIds ?? [],
+      environmentImageIds: defaultEnvironmentImageIds,
+      selectedReferenceImageId: undefined,
+      selectedVideoId: undefined,
+      selectedFirstFrameImageId: undefined,
+      selectedLastFrameImageId: undefined,
+      useLastFrameAsFirstFrameReference: false,
+      useFirstFrameAsLastFrameReference: false,
+      videoImageMode: "reference",
+      videoMode: "std",
+      videoDuration: "5",
+      videoAspectRatio: "16:9",
+      videoSound: "off",
+      videoPrompt: "",
+    });
+    insertShotRelations(db, shotId, scene.characterIds ?? [], scene.propIds ?? []);
+    insertShotEnvironmentImages(db, shotId, defaultEnvironmentImageIds);
+  });
+
+  transaction();
+  return refreshProjectCache(projectId);
 }
 
 export function setProjectState(projectId: string, project: ProjectState) {
@@ -431,12 +585,22 @@ export function setProjectState(projectId: string, project: ProjectState) {
       updatedAt: now(),
     }));
 
+    insertBaseEntities(db, "environments", normalized.environments ?? [], (environment) => ({
+      id: environment.id,
+      name: environment.name ?? "",
+      desc: environment.desc ?? "",
+      selectedReferenceAssetId: environment.selectedReferenceImageId ?? null,
+      createdAt: now(),
+      updatedAt: now(),
+    }));
+
     insertBaseEntities(db, "scenes", normalized.scenes, (scene) => ({
       id: scene.id,
       name: scene.name ?? "",
       desc: scene.desc ?? "",
-      environmentDesc: scene.environmentDesc ?? "",
-      selectedReferenceAssetId: scene.selectedReferenceImageId ?? null,
+      environmentDesc: "",
+      environmentId: scene.environmentId ?? null,
+      selectedReferenceAssetId: null,
       createdAt: now(),
       updatedAt: now(),
     }));
@@ -453,13 +617,15 @@ export function setProjectState(projectId: string, project: ProjectState) {
         id, scene_id, sort_order, description, dialogue, camera,
         reference_frame_description, first_frame_description, last_frame_description,
         selected_reference_asset_id, selected_first_frame_asset_id, selected_last_frame_asset_id, selected_video_asset_id,
-        video_prompt, video_mode, video_duration, video_aspect_ratio, video_sound,
+        use_last_frame_as_first_frame_reference, use_first_frame_as_last_frame_reference,
+        video_image_mode, video_prompt, video_mode, video_duration, video_aspect_ratio, video_sound,
         created_at, updated_at
       ) VALUES (
         @id, @sceneId, @sortOrder, @description, @dialogue, @camera,
         @referenceFrameDescription, @firstFrameDescription, @lastFrameDescription,
         @selectedReferenceImageId, @selectedFirstFrameImageId, @selectedLastFrameImageId, @selectedVideoId,
-        @videoPrompt, @videoMode, @videoDuration, @videoAspectRatio, @videoSound,
+        @useLastFrameAsFirstFrameReference, @useFirstFrameAsLastFrameReference,
+        @videoImageMode, @videoPrompt, @videoMode, @videoDuration, @videoAspectRatio, @videoSound,
         @createdAt, @updatedAt
       )`,
     );
@@ -478,6 +644,9 @@ export function setProjectState(projectId: string, project: ProjectState) {
         selectedFirstFrameImageId: shot.selectedFirstFrameImageId ?? null,
         selectedLastFrameImageId: shot.selectedLastFrameImageId ?? null,
         selectedVideoId: shot.selectedVideoId ?? null,
+        useLastFrameAsFirstFrameReference: shot.useLastFrameAsFirstFrameReference ? 1 : 0,
+        useFirstFrameAsLastFrameReference: shot.useFirstFrameAsLastFrameReference ? 1 : 0,
+        videoImageMode: shot.videoImageMode === "frame_pair" ? "frame_pair" : "reference",
         videoPrompt: shot.videoPrompt ?? "",
         videoMode: shot.videoMode === "pro" ? "pro" : "std",
         videoDuration: shot.videoDuration ?? "5",
@@ -512,9 +681,10 @@ export function setProjectState(projectId: string, project: ProjectState) {
       });
     };
     normalized.characters.forEach((character) => writeAssets("character", character.id, "reference", character.referenceImages ?? []));
-    normalized.scenes.forEach((scene) => writeAssets("scene", scene.id, "reference", scene.referenceImages ?? []));
+    normalized.environments.forEach((environment) => writeAssets("environment", environment.id, "reference", environment.referenceImages ?? []));
     normalized.props.forEach((prop) => writeAssets("prop", prop.id, "reference", prop.referenceImages ?? []));
     normalized.shots.forEach((shot) => {
+      insertShotEnvironmentImages(db, shot.id, shot.environmentImageIds ?? []);
       writeAssets("shot", shot.id, "shot_reference", (shot.images ?? []).filter((asset) => asset.shotImageType === "reference"));
       writeAssets("shot", shot.id, "shot_first_frame", (shot.images ?? []).filter((asset) => asset.shotImageType === "first_frame"));
       writeAssets("shot", shot.id, "shot_last_frame", (shot.images ?? []).filter((asset) => asset.shotImageType === "last_frame"));
@@ -528,10 +698,18 @@ export function setProjectState(projectId: string, project: ProjectState) {
 }
 
 export function setProjectEntities(projectId: string, scriptText: string, result: Pick<ScriptAnalysisResult, "characters" | "scenes" | "props">) {
+  const environments = result.scenes.map((scene) => ({
+    id: Number(scene.id),
+    name: `${scene.name ?? "场景"}环境`,
+    desc: scene.environmentDesc ?? scene.desc ?? "",
+    referenceImages: [],
+    selectedReferenceImageId: undefined,
+  }));
   const currentProject = getProjectState(projectId);
   return setProjectState(projectId, {
     ...currentProject,
     scriptText,
+    environments,
     characters: result.characters.map((character) => ({
       id: Number(character.id),
       name: character.name ?? "",
@@ -544,11 +722,9 @@ export function setProjectEntities(projectId: string, scriptText: string, result
       id: Number(scene.id),
       name: scene.name ?? "",
       desc: scene.desc ?? "",
-      environmentDesc: scene.environmentDesc ?? scene.desc ?? "",
+      environmentId: Number(scene.id),
       characterIds: Array.isArray(scene.characterIds) ? scene.characterIds.map(Number) : [],
       propIds: Array.isArray(scene.propIds) ? scene.propIds.map(Number) : [],
-      referenceImages: [],
-      selectedReferenceImageId: undefined,
     })),
     props: result.props.map((prop) => ({
       id: Number(prop.id),
@@ -562,36 +738,78 @@ export function setProjectEntities(projectId: string, scriptText: string, result
 }
 
 export function replaceSceneShots(projectId: string, sceneId: number, shots: ShotDraft[]) {
-  const currentProject = getProjectState(projectId);
-  const preservedShots = currentProject.shots.filter((shot) => shot.sceneId !== sceneId);
-  const nextShots: ProjectState["shots"] = shots.map((shot, index) => ({
-    id: Number(shot.id),
-    order: index + 1,
-    description: shot.description ?? "",
-    dialogue: shot.dialogue ?? "",
-    camera: shot.camera ?? "",
-    referenceFrameDescription: shot.referenceFrameDescription ?? shot.description ?? "",
-    firstFrameDescription: shot.firstFrameDescription ?? "",
-    lastFrameDescription: shot.lastFrameDescription ?? "",
-    sceneId,
-    characterIds: Array.isArray(shot.characterIds) ? shot.characterIds.map(Number) : [],
-    propIds: Array.isArray(shot.propIds) ? shot.propIds.map(Number) : [],
-    images: [],
-    videos: [],
-    selectedReferenceImageId: undefined,
-    selectedVideoId: undefined,
-    selectedFirstFrameImageId: undefined,
-    selectedLastFrameImageId: undefined,
-    videoMode: "std",
-    videoDuration: "5",
-    videoAspectRatio: "16:9",
-    videoSound: "off",
-    videoPrompt: [shot.description, shot.dialogue, shot.camera].filter(Boolean).join("\n"),
-  }));
-  return setProjectState(projectId, {
-    ...currentProject,
-    shots: [...preservedShots, ...nextShots].sort((a, b) => a.sceneId - b.sceneId || (a.order ?? a.id) - (b.order ?? b.id)),
+  const project = getProjectState(projectId);
+  const scene = project.scenes.find((item) => item.id === sceneId);
+  if (!scene) {
+    throw new Error("Scene not found");
+  }
+  const defaultEnvironmentImageIds = scene.environmentId
+    ? (() => {
+        const environment = project.environments.find((item) => item.id === scene.environmentId);
+        return environment?.selectedReferenceImageId ? [environment.selectedReferenceImageId] : [];
+      })()
+    : [];
+
+  const db = getProjectDb(projectId);
+  const transaction = db.transaction(() => {
+    db.prepare(
+      `DELETE FROM assets
+       WHERE entity_type = 'shot'
+         AND entity_id IN (SELECT id FROM shots WHERE scene_id = ?)`,
+    ).run(sceneId);
+    db.prepare(
+      `DELETE FROM shot_characters
+       WHERE shot_id IN (SELECT id FROM shots WHERE scene_id = ?)`,
+    ).run(sceneId);
+    db.prepare(
+      `DELETE FROM shot_props
+       WHERE shot_id IN (SELECT id FROM shots WHERE scene_id = ?)`,
+    ).run(sceneId);
+    db.prepare(
+      `DELETE FROM shot_environment_images
+       WHERE shot_id IN (SELECT id FROM shots WHERE scene_id = ?)`,
+    ).run(sceneId);
+    db.prepare("DELETE FROM shots WHERE scene_id = ?").run(sceneId);
+
+    shots.forEach((shot, index) => {
+      const shotId = insertShotRecord(db, {
+        order: index + 1,
+        description: shot.description ?? "",
+        dialogue: shot.dialogue ?? "",
+        camera: shot.camera ?? "",
+        referenceFrameDescription: shot.referenceFrameDescription ?? "",
+        firstFrameDescription: shot.firstFrameDescription ?? "",
+        lastFrameDescription: shot.lastFrameDescription ?? "",
+        sceneId,
+        characterIds: Array.isArray(shot.characterIds) ? shot.characterIds.map(Number) : [],
+        propIds: Array.isArray(shot.propIds) ? shot.propIds.map(Number) : [],
+        environmentImageIds: defaultEnvironmentImageIds,
+        selectedReferenceImageId: undefined,
+        selectedVideoId: undefined,
+        selectedFirstFrameImageId: undefined,
+        selectedLastFrameImageId: undefined,
+        useLastFrameAsFirstFrameReference: false,
+        useFirstFrameAsLastFrameReference: false,
+        videoImageMode: "reference",
+        videoMode: "std",
+        videoDuration: "5",
+        videoAspectRatio: "16:9",
+        videoSound: "off",
+        videoPrompt: "",
+      });
+
+      insertShotRelations(
+        db,
+        shotId,
+        Array.isArray(shot.characterIds) ? shot.characterIds.map(Number) : [],
+        Array.isArray(shot.propIds) ? shot.propIds.map(Number) : [],
+      );
+      insertShotEnvironmentImages(db, shotId, defaultEnvironmentImageIds);
+    });
   });
+
+  transaction();
+  return refreshProjectCache(projectId);
 }
 
 export function setProjectFromAnalysis(projectId: string, scriptText: string, result: ScriptAnalysisResult) {
@@ -604,23 +822,27 @@ export function setProjectFromAnalysis(projectId: string, scriptText: string, re
       description: shot.description ?? "",
       dialogue: shot.dialogue ?? "",
       camera: shot.camera ?? "",
-      referenceFrameDescription: shot.referenceFrameDescription ?? shot.description ?? "",
+      referenceFrameDescription: shot.referenceFrameDescription ?? "",
       firstFrameDescription: shot.firstFrameDescription ?? "",
       lastFrameDescription: shot.lastFrameDescription ?? "",
       sceneId: Number(shot.sceneId),
       characterIds: Array.isArray(shot.characterIds) ? shot.characterIds.map(Number) : [],
       propIds: Array.isArray(shot.propIds) ? shot.propIds.map(Number) : [],
+      environmentImageIds: [],
       images: [],
       videos: [],
       selectedReferenceImageId: undefined,
       selectedVideoId: undefined,
       selectedFirstFrameImageId: undefined,
       selectedLastFrameImageId: undefined,
+      useLastFrameAsFirstFrameReference: false,
+      useFirstFrameAsLastFrameReference: false,
+      videoImageMode: "reference",
       videoMode: "std",
       videoDuration: "5",
       videoAspectRatio: "16:9",
       videoSound: "off",
-      videoPrompt: [shot.description, shot.dialogue, shot.camera].filter(Boolean).join("\n"),
+      videoPrompt: "",
     })) as ProjectState["shots"],
   });
 }
@@ -716,11 +938,11 @@ export function selectEntityReferenceAssetIfUnset(projectId: string, assetId: st
     return getProjectState(projectId);
   }
 
-  if (asset.entityType !== "character" && asset.entityType !== "scene" && asset.entityType !== "prop") {
+  if (asset.entityType !== "environment" && asset.entityType !== "character" && asset.entityType !== "prop") {
     return getProjectState(projectId);
   }
 
-  const tableName = asset.entityType === "character" ? "characters" : asset.entityType === "scene" ? "scenes" : "props";
+  const tableName = asset.entityType === "environment" ? "environments" : asset.entityType === "character" ? "characters" : "props";
   const result = db
     .prepare(
       `UPDATE ${tableName}

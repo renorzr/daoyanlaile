@@ -8,12 +8,16 @@ export default function AssetCard({
   mediaType,
   onSelect,
   onDelete,
+  onRefreshTask,
   onPreview,
   subtitle,
   selectLabel = "设为应用",
+  menuActions = [],
 }) {
   const selectable = asset.status === "done";
+  const refreshable = mediaType === "video" && Boolean(asset.taskId) && (asset.status === "running" || asset.status === "failed");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isRefreshingTask, setIsRefreshingTask] = useState(false);
   const menuRef = useRef(null);
 
   useEffect(() => {
@@ -41,7 +45,9 @@ export default function AssetCard({
         )}
 
         {asset.status === "done" && mediaType === "video" && (
-          <video src={asset.url} className="h-48 w-full bg-black object-cover" controls />
+          <div className="aspect-video w-full bg-black">
+            <video src={asset.url} className="h-full w-full bg-black object-cover" controls />
+          </div>
         )}
 
         {asset.status !== "done" && <LoadingCard asset={asset} mediaType={mediaType} />}
@@ -80,11 +86,48 @@ export default function AssetCard({
                   {isSelected ? "已应用" : selectLabel}
                 </button>
               ) : null}
+              {menuActions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  className="block w-full px-3 py-2 text-left hover:bg-gray-100 disabled:text-gray-400"
+                  disabled={Boolean(action.disabled)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    action.onClick();
+                    setIsMenuOpen(false);
+                  }}
+                >
+                  {action.label}
+                </button>
+              ))}
+              {refreshable ? (
+                <button
+                  type="button"
+                  className="block w-full px-3 py-2 text-left hover:bg-gray-100 disabled:text-gray-400"
+                  disabled={isRefreshingTask}
+                  onClick={async (event) => {
+                    event.stopPropagation();
+                    setIsRefreshingTask(true);
+                    try {
+                      await onRefreshTask?.();
+                    } finally {
+                      setIsRefreshingTask(false);
+                      setIsMenuOpen(false);
+                    }
+                  }}
+                >
+                  {isRefreshingTask ? "查询中..." : "重新查询"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="block w-full px-3 py-2 text-left text-red-600 hover:bg-gray-100"
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (!window.confirm("确认删除这个候选吗？")) {
+                    return;
+                  }
                   onDelete();
                   setIsMenuOpen(false);
                 }}

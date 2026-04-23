@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
 import { createPendingGenerationTask } from "../services/generationTask.js";
-import { buildReferencePrompt, type ReferencePromptBody, validateSceneReferenceBody } from "../services/referencePrompt.js";
+import { buildReferencePrompt, type ReferencePromptBody } from "../services/referencePrompt.js";
 import { enqueueImageTask } from "../services/taskService.js";
 
 type GenerateReferenceImageBody = ReferencePromptBody & { entityId?: number };
@@ -13,22 +13,15 @@ export async function registerReferenceRoutes(app: FastifyInstance) {
     if (!projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const { entityId, entityType, name, desc, environmentDesc, styleGuide, characters, props } = request.body ?? {};
+    const { entityId, entityType, name, desc, styleGuide, characters, props } = request.body ?? {};
 
-    if (!Number.isFinite(Number(entityId)) || !entityType || !name || (entityType === "scene" ? !environmentDesc : !desc)) {
+    if (!Number.isFinite(Number(entityId)) || !entityType || !name || !desc) {
       return reply.code(400).send({
-        error: entityType === "scene" ? "entityId, entityType, name, environmentDesc are required" : "entityId, entityType, name, desc are required",
+        error: "entityId, entityType, name, desc are required",
       });
     }
 
-    if (entityType === "scene") {
-      const validationError = validateSceneReferenceBody(characters, props, environmentDesc);
-      if (validationError) {
-        return reply.code(400).send({ error: validationError });
-      }
-    }
-
-    const prompt = buildReferencePrompt({ entityType, name, desc, environmentDesc, styleGuide, characters, props });
+    const prompt = buildReferencePrompt({ entityType, name, desc, styleGuide, characters, props });
 
     try {
       const result = await createPendingGenerationTask({
@@ -66,20 +59,13 @@ export async function registerReferenceRoutes(app: FastifyInstance) {
     if (!request.query.projectId) {
       return reply.code(400).send({ error: "projectId is required" });
     }
-    const { entityType, name, desc, environmentDesc, styleGuide, characters, props } = request.body ?? {};
+    const { entityType, name, desc, styleGuide, characters, props } = request.body ?? {};
 
-    if (!entityType || !name || (entityType === "scene" ? !environmentDesc : !desc)) {
-      return reply.code(400).send({ error: entityType === "scene" ? "entityType, name, environmentDesc are required" : "entityType, name, desc are required" });
+    if (!entityType || !name || !desc) {
+      return reply.code(400).send({ error: "entityType, name, desc are required" });
     }
 
-    if (entityType === "scene") {
-      const validationError = validateSceneReferenceBody(characters, props, environmentDesc);
-      if (validationError) {
-        return reply.code(400).send({ error: validationError });
-      }
-    }
-
-    const prompt = buildReferencePrompt({ entityType, name, desc, environmentDesc, styleGuide, characters, props });
+    const prompt = buildReferencePrompt({ entityType, name, desc, styleGuide, characters, props });
     return reply.send({ prompt: prompt.shotText });
   });
 }

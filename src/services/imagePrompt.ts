@@ -14,7 +14,7 @@ export function buildImagePrompt(input: ImageJobInput) {
 
 export function buildImagePromptPreview(input: ImageJobInput) {
   const referenceLines = (input.referenceImages ?? []).map((image, index) => {
-    const roleLabel = image.role === "scene" ? "场景" : image.role === "character" ? "人物" : "道具";
+    const roleLabel = image.role === "environment" ? "环境" : image.role === "character" ? "人物" : "道具";
     const name = image.name ?? `未命名${roleLabel}`;
     return `图片${index + 1}: ${name}（${roleLabel}）`;
   });

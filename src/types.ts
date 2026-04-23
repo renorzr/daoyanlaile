@@ -1,4 +1,4 @@
-export type TaskType = "image" | "video" | "script";
+export type TaskType = "image" | "video" | "script" | "scene_shots";
 
 export type TaskStatus = "pending" | "running" | "done" | "failed";
 
@@ -54,14 +54,30 @@ export type Character = {
   propIds?: number[];
 };
 
+export type Environment = {
+  id: number;
+  name: string;
+  desc: string;
+  referenceImages?: Asset[];
+  selectedReferenceImageId?: string;
+};
+
 export type Scene = {
   id: number;
   name?: string;
   desc: string;
-  environmentDesc?: string;
+  environmentId?: number;
   img?: string;
-  referenceImages?: Asset[];
-  selectedReferenceImageId?: string;
+  characterIds?: number[];
+  propIds?: number[];
+};
+
+export type SceneDraft = {
+  id: number;
+  name?: string;
+  desc: string;
+  environmentDesc: string;
+  img?: string;
   characterIds?: number[];
   propIds?: number[];
 };
@@ -91,14 +107,14 @@ export type ShotDraft = {
 
 export type ScriptAnalysisResult = {
   characters: Character[];
-  scenes: Scene[];
+  scenes: SceneDraft[];
   props: Prop[];
   shots: ShotDraft[];
 };
 
 export type RoughScriptAnalysisResult = {
   characters: Character[];
-  scenes: Scene[];
+  scenes: SceneDraft[];
   props: Prop[];
 };
 
@@ -114,12 +130,16 @@ export type ProjectShot = {
   sceneId: number;
   characterIds: number[];
   propIds: number[];
+  environmentImageIds: string[];
   images: Asset[];
   videos: Asset[];
   selectedReferenceImageId?: string;
   selectedVideoId?: string;
   selectedFirstFrameImageId?: string;
   selectedLastFrameImageId?: string;
+  useLastFrameAsFirstFrameReference: boolean;
+  useFirstFrameAsLastFrameReference: boolean;
+  videoImageMode: "reference" | "frame_pair";
   videoMode: "std" | "pro";
   videoDuration: string;
   videoAspectRatio: "16:9" | "9:16" | "1:1";
@@ -130,6 +150,7 @@ export type ProjectShot = {
 export type ProjectState = {
   scriptText: string;
   styleGuide: string;
+  environments: Environment[];
   characters: Character[];
   scenes: Scene[];
   props: Prop[];
@@ -147,7 +168,7 @@ export type ImageJobInput = {
     imageUrl: string;
     storageKey?: string;
     mimeType?: string;
-    role: "scene" | "character" | "prop";
+    role: "environment" | "character" | "prop";
     name?: string;
     desc?: string;
   }>;

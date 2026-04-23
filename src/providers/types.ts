@@ -1,4 +1,4 @@
-import type { Character, ImageJobInput, RoughScriptAnalysisResult, Scene, ScriptAnalysisResult, ShotDraft, VideoJobInput, Prop } from "../types.js";
+import type { Character, ImageJobInput, RoughScriptAnalysisResult, Scene, SceneDraft, ScriptAnalysisResult, ShotDraft, VideoJobInput, Prop } from "../types.js";
 
 export type ProviderTaskState = "queued" | "running" | "done" | "failed";
 
@@ -28,10 +28,10 @@ export type ProviderSubmitResult =
 export interface ScriptProvider {
   analyzeScript(script: string): Promise<ScriptAnalysisResult>;
   analyzeScriptRough(script: string): Promise<RoughScriptAnalysisResult>;
-  analyzePropsDetailed(script: string, roughProps: Prop[], roughCharacters: Character[], roughScenes: Scene[]): Promise<Prop[]>;
+  analyzePropsDetailed(script: string, roughProps: Prop[], roughCharacters: Character[], roughScenes: SceneDraft[]): Promise<Prop[]>;
   analyzeCharacters(script: string, roughCharacters: Character[], props: Prop[]): Promise<Character[]>;
-  analyzeScenes(script: string, roughScenes: Scene[], characters: Character[], props: Prop[]): Promise<Scene[]>;
-  analyzeSceneShots(script: string, scene: Scene, characters: Character[], props: Prop[]): Promise<ShotDraft[]>;
+  analyzeScenes(script: string, roughScenes: SceneDraft[], characters: Character[], props: Prop[]): Promise<SceneDraft[]>;
+  analyzeSceneShots(script: string, scene: Scene, characters: Character[], props: Prop[], sceneEnvironment?: string): Promise<ShotDraft[]>;
 }
 
 export interface ImageProvider {

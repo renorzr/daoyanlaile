@@ -6,9 +6,10 @@ import AssetCard from "../AssetCard.jsx";
 import EmptyState from "../EmptyState.jsx";
 import VideoGenerationPreviewModal from "../VideoGenerationPreviewModal.jsx";
 
-export default function VideoPanel({ shot, scene, characters, props, onPreviewImage }) {
+export default function VideoPanel({ shot, scene, environment, characters, props, onPreviewImage }) {
   const generate = useStoryboardStore((state) => state.generateVideo);
   const previewPrompt = useStoryboardStore((state) => state.previewVideoPrompt);
+  const refreshTask = useStoryboardStore((state) => state.refreshVideoTask);
   const remove = useStoryboardStore((state) => state.removeVideoAsset);
   const select = useStoryboardStore((state) => state.selectVideoAsset);
   const updateVideoOptions = useStoryboardStore((state) => state.updateVideoOptions);
@@ -18,9 +19,13 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
   const [previewState, setPreviewState] = useState({ data: null, error: "" });
   const menuRef = useRef(null);
   const [videoPromptDraft, setVideoPromptDraft] = useState(shot.videoPrompt ?? "");
+  const videoImageMode = shot.videoImageMode ?? "reference";
+  const isReferenceMode = videoImageMode === "reference";
 
-  const disabled = isGenerating(shot.videos) || !(shot.videoPrompt ?? "").trim();
-  const sceneReferenceAssets = (scene?.referenceImages ?? []).filter((asset) => asset.id === scene?.selectedReferenceImageId);
+  const disabled = isGenerating(shot.videos);
+  const sceneReferenceAssets = (environment?.referenceImages ?? []).filter(
+    (asset) => shot.environmentImageIds.includes(asset.id) || (!shot.environmentImageIds.length && asset.id === environment?.selectedReferenceImageId),
+  );
   const characterReferenceAssets = characters.flatMap((character) => {
     const selected = (character.referenceImages ?? []).find((asset) => asset.id === character.selectedReferenceImageId);
     return selected ? [selected] : [];
@@ -32,14 +37,16 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
   const selectedReferenceImage = shot.images.find((asset) => asset.id === shot.selectedReferenceImageId);
   const selectedFirstFrameImage = shot.images.find((asset) => asset.id === shot.selectedFirstFrameImageId);
   const selectedLastFrameImage = shot.images.find((asset) => asset.id === shot.selectedLastFrameImageId);
-  const promptReferenceAssets = [
-    ...sceneReferenceAssets,
-    ...characterReferenceAssets,
-    ...propReferenceAssets,
-    ...(selectedReferenceImage?.url ? [selectedReferenceImage] : []),
-  ];
-  const generationIssue = !selectedReferenceImage?.url ? "生成视频前，必须先应用该分镜的参考图。" : "";
-  const tailFrameHint = !selectedFirstFrameImage?.url && selectedLastFrameImage?.url ? "当前仅设置了尾帧。由于没有首帧，生成视频时不会传入尾帧。" : "";
+  const promptReferenceAssets = isReferenceMode
+    ? [...sceneReferenceAssets, ...characterReferenceAssets, ...propReferenceAssets, ...(selectedReferenceImage?.url ? [selectedReferenceImage] : [])]
+    : [];
+  const generationIssue = isReferenceMode
+    ? !selectedReferenceImage?.url
+      ? "参考图模式下，生成视频前必须先应用该分镜的参考图。"
+      : ""
+    : !selectedFirstFrameImage?.url || !selectedLastFrameImage?.url
+      ? "首尾帧模式下，生成视频前必须先同时应用首帧和尾帧。"
+      : "";
 
   useEffect(() => {
     setVideoPromptDraft(shot.videoPrompt ?? "");
@@ -81,10 +88,12 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
         <div>
           <h3 className="font-semibold">视频</h3>
           <div className="text-sm text-gray-500">
-            {`基于 OmniVideo 生成视频，分镜参考图必需，首帧和尾帧可选，当前场景：${scene?.desc ?? "未设置"}`}
+            {`基于 OmniVideo 生成视频，当前场景：${scene?.desc ?? "未设置"}`}
           </div>
           <div className="mt-1 text-xs text-amber-600">
-            {"参考图会先进入 image_list，然后才是首帧和尾帧。提示词中的 <<<image_1>>>、<<<image_2>>> 会按参考图顺序依次对应。"}
+            {isReferenceMode
+              ? "参考图模式会带入环境、人物、道具和分镜参考图。提示词中的 <<<image_1>>>、<<<image_2>>> 会按参考图顺序依次对应。"
+              : "首尾帧模式只带入首帧和尾帧，不会带入任何环境、人物、道具或分镜参考图。"}
           </div>
         </div>
         <div ref={menuRef} className="relative flex items-center gap-2">
@@ -128,13 +137,13 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
             updateVideoOptions(shot.id, { videoPrompt: videoPromptDraft });
             commitVideoOptions(shot.id, { videoPrompt: videoPromptDraft });
           }}
-          placeholder={"例如：让<<<image_1>>>中的人物向镜头挥手"}
+          placeholder={"留空时自动使用分镜脚本中的描述和运镜；也可手动补充更具体的视频动作提示"}
         />
-        <div className="mt-2 grid gap-2 lg:grid-cols-4">
+        {isReferenceMode ? <div className="mt-2 grid gap-2 lg:grid-cols-4">
           {promptReferenceAssets.length > 0 ? (
             promptReferenceAssets.map((asset, index) => (
-              <div key={asset.id} className="relative overflow-hidden rounded border bg-white">
-                <button type="button" className="block h-20 w-full bg-gray-50" onClick={() => onPreviewImage(asset)}>
+              <div key={asset.id} className="relative aspect-video overflow-hidden rounded border bg-white">
+                <button type="button" className="block h-full w-full bg-gray-50" onClick={() => onPreviewImage(asset)}>
                   <img src={asset.url} alt={`image_${index + 1}`} className="h-full w-full object-contain" />
                 </button>
                 <div className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white">
@@ -145,10 +154,9 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
           ) : (
             <div className="text-xs text-gray-400">当前还没有选中会进入 image_list 的参考图</div>
           )}
-        </div>
+        </div> : null}
       </div>
       {generationIssue ? <div className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-700">{generationIssue}</div> : null}
-      {tailFrameHint ? <div className="mb-4 rounded bg-blue-50 p-3 text-sm text-blue-700">{tailFrameHint}</div> : null}
 
       <div className="mb-4 grid gap-3 lg:grid-cols-4">
         <label className="text-sm">
@@ -213,10 +221,10 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
         </label>
       </div>
 
-      <div className="mb-4 grid gap-3 lg:grid-cols-3">
-        <SelectedImageCard label="分镜参考图" asset={selectedReferenceImage} onPreviewImage={onPreviewImage} />
-        <SelectedImageCard label="首帧" asset={selectedFirstFrameImage} onPreviewImage={onPreviewImage} />
-        <SelectedImageCard label="尾帧" asset={selectedLastFrameImage} onPreviewImage={onPreviewImage} />
+      <div className={`mb-4 grid gap-3 ${isReferenceMode ? "lg:grid-cols-1" : "lg:grid-cols-2"}`}>
+        {isReferenceMode ? <SelectedImageCard label="分镜参考图" asset={selectedReferenceImage} onPreviewImage={onPreviewImage} /> : null}
+        {!isReferenceMode ? <SelectedImageCard label="首帧" asset={selectedFirstFrameImage} onPreviewImage={onPreviewImage} /> : null}
+        {!isReferenceMode ? <SelectedImageCard label="尾帧" asset={selectedLastFrameImage} onPreviewImage={onPreviewImage} /> : null}
       </div>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -228,6 +236,7 @@ export default function VideoPanel({ shot, scene, characters, props, onPreviewIm
             mediaType="video"
             selectLabel="设为应用"
             onSelect={() => asset.status === "done" && select(shot.id, asset.id)}
+            onRefreshTask={() => refreshTask(shot.id, asset.id)}
             onDelete={() => remove(shot.id, asset.id)}
           />
         ))}
@@ -248,11 +257,11 @@ function SelectedImageCard({ label, asset, onPreviewImage }) {
     <div className="rounded border p-3">
       <div className="mb-2 text-sm font-medium">{label}</div>
       {asset?.url ? (
-        <button type="button" className="block h-24 w-full overflow-hidden rounded bg-gray-50" onClick={() => onPreviewImage(asset)}>
+        <button type="button" className="block aspect-video w-full overflow-hidden rounded bg-gray-50" onClick={() => onPreviewImage(asset)}>
           <img src={asset.url} alt={label} className="h-full w-full object-contain" />
         </button>
       ) : (
-        <div className="flex h-24 items-center justify-center rounded bg-gray-100 text-xs text-gray-400">未设置</div>
+        <div className="flex aspect-video w-full items-center justify-center rounded bg-gray-100 text-xs text-gray-400">未设置</div>
       )}
     </div>
   );

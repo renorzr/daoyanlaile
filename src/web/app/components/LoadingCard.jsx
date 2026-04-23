@@ -4,10 +4,16 @@ export default function LoadingCard({ asset, mediaType }) {
   const taskProgress = useTaskProgressStore((state) => (asset.taskId ? state.tasks[asset.taskId] : undefined));
   const effectiveStatus = taskProgress?.status ?? asset.status;
   const effectiveProgress = typeof taskProgress?.progress === "number" ? taskProgress.progress : asset.progress ?? 0;
+  const statusMessage = taskProgress?.message;
+  const errorMessage = taskProgress?.error;
   const isFailed = effectiveStatus === "failed";
 
   return (
-    <div className="flex h-40 w-full flex-col items-center justify-center gap-3 bg-gray-100 px-4 text-center text-sm text-gray-600">
+    <div
+      className={`flex w-full flex-col items-center justify-center gap-3 bg-gray-100 px-4 text-center text-sm text-gray-600 ${
+        mediaType === "video" ? "aspect-video" : "h-40"
+      }`}
+    >
       <div
         className={`h-8 w-8 rounded-full border-4 border-gray-300 ${
           isFailed ? "border-t-red-500" : "animate-spin border-t-black"
@@ -21,6 +27,8 @@ export default function LoadingCard({ asset, mediaType }) {
         />
       </div>
       <div className="text-xs text-gray-500">进度 {Math.round(effectiveProgress * 100)}%</div>
+      {!isFailed && statusMessage ? <div className="line-clamp-2 text-xs text-gray-500">{statusMessage}</div> : null}
+      {isFailed && errorMessage ? <div className="line-clamp-2 text-xs text-red-600">{errorMessage}</div> : null}
     </div>
   );
 }

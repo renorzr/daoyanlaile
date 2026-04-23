@@ -11,6 +11,10 @@ type VideoPreviewImage = {
   name?: string;
 };
 
+function buildShotScriptFallbackText(shot: ProjectShot) {
+  return [shot.description ?? "", shot.camera ? `运镜：${shot.camera}` : ""].filter(Boolean).join("\n");
+}
+
 function getProjectEntities(projectId: string, shotId: number) {
   const project = getProjectState(projectId);
   const shot = project.shots.find((item) => item.id === shotId);
@@ -24,6 +28,7 @@ function getProjectEntities(projectId: string, shotId: number) {
     throw new Error("Scene not found");
   }
 
+  const environment = project.environments.find((item) => item.id === scene.environmentId);
   const characters = project.characters.filter((item) => shot.characterIds.includes(item.id));
   const props = project.props.filter((item) => shot.propIds.includes(item.id));
 
@@ -31,6 +36,7 @@ function getProjectEntities(projectId: string, shotId: number) {
     project,
     shot,
     scene,
+    environment,
     characters,
     props,
   };
@@ -56,7 +62,15 @@ function getSelectedDoneAsset(assets: Asset[] = [], assetId?: string) {
   return assets.find((asset) => asset.id === assetId && asset.status === "done" && (asset.storageKey || asset.url));
 }
 
-async function buildSignedReferenceImage(asset: Asset, role: "scene" | "character" | "prop", name?: string, desc?: string) {
+function getSelectedDoneShotAsset(assets: Asset[] = [], assetId: string | undefined, shotImageType: ShotImageType) {
+  const asset = getSelectedDoneAsset(assets, assetId);
+  if (!asset || asset.shotImageType !== shotImageType) {
+    return undefined;
+  }
+  return asset;
+}
+
+async function buildSignedReferenceImage(asset: Asset, role: "environment" | "character" | "prop", name?: string, desc?: string) {
   return {
     imageUrl: await toSignedImageUrl(asset),
     storageKey: asset.storageKey,
@@ -81,15 +95,20 @@ function isDefined<T>(value: T | undefined): value is T {
 
 function getShotFrameDescription(shot: ProjectShot, shotImageType: ShotImageType) {
   return shotImageType === "reference"
-    ? shot.referenceFrameDescription ?? shot.description ?? ""
+    ? shot.referenceFrameDescription?.trim() || buildShotScriptFallbackText(shot)
     : shotImageType === "first_frame"
       ? shot.firstFrameDescription ?? ""
       : shot.lastFrameDescription ?? "";
 }
 
 export async function buildShotImageJobInput(projectId: string, shotId: number, shotImageType: ShotImageType): Promise<ImageJobInput> {
-  const { project, shot, scene, characters, props } = getProjectEntities(projectId, shotId);
-  const sceneReference = getSelectedDoneAsset(scene.referenceImages, scene.selectedReferenceImageId);
+  const { project, shot, scene, environment, characters, props } = getProjectEntities(projectId, shotId);
+  const selectedEnvironmentReferenceImages = (shot.environmentImageIds ?? [])
+    .map((assetId) => getSelectedDoneAsset(environment?.referenceImages, assetId))
+    .filter(isDefined);
+  const fallbackEnvironmentReference = selectedEnvironmentReferenceImages.length === 0
+    ? getSelectedDoneAsset(environment?.referenceImages, environment?.selectedReferenceImageId)
+    : undefined;
 
   const characterReferenceImages = await Promise.all(
     characters
@@ -114,44 +133,94 @@ export async function buildShotImageJobInput(projectId: string, shotId: number, 
     throw new Error("请先补充分镜对应的画面描述后再生成图片。");
   }
 
+  const selectedFirstFrameImage = getSelectedDoneShotAsset(shot.images, shot.selectedFirstFrameImageId, "first_frame");
+  const selectedLastFrameImage = getSelectedDoneShotAsset(shot.images, shot.selectedLastFrameImageId, "last_frame");
+
+  if (shotImageType === "first_frame" && shot.useLastFrameAsFirstFrameReference && !selectedLastFrameImage) {
+    throw new Error("已勾选参考尾帧，请先应用尾帧图片。");
+  }
+
+  if (shotImageType === "last_frame" && shot.useFirstFrameAsLastFrameReference && !selectedFirstFrameImage) {
+    throw new Error("已勾选参考首帧，请先应用首帧图片。");
+  }
+
+  const oppositeFrameReferences = await Promise.all(
+    [
+      ...(shotImageType === "first_frame" && shot.useLastFrameAsFirstFrameReference && selectedLastFrameImage
+        ? [buildSignedReferenceImage(selectedLastFrameImage, "environment", "尾帧参考图")]
+        : []),
+      ...(shotImageType === "last_frame" && shot.useFirstFrameAsLastFrameReference && selectedFirstFrameImage
+        ? [buildSignedReferenceImage(selectedFirstFrameImage, "environment", "首帧参考图")]
+        : []),
+    ],
+  );
+
   return {
     styleGuide: project.styleGuide,
     shotText: [
-      `画面目标：${shotImageType === "reference" ? "该分镜最有代表性的一帧" : shotImageType === "first_frame" ? "该分镜动作开始时的画面" : "该分镜动作结束时的画面"}`,
       `画面描述：${frameDescription}`,
-      `分镜描述：${shot.description ?? ""}`,
-      shot.camera ? `运镜：${shot.camera}` : "",
       "画面中不要出现任何文字、字幕、对白气泡、标题、标注、旁白、水印或 logo，只生成纯视觉画面。",
     ]
       .filter(Boolean)
       .join("\n"),
-    scene: scene.environmentDesc ?? scene.desc ?? "",
-    characters: characters.map((item) => item.desc),
-    props: props.map((item) => item.desc),
+    scene: environment?.desc ?? scene.desc ?? "",
+    characters: [],
+    props: [],
     referenceImages: [
-      ...(sceneReference ? [await buildSignedReferenceImage(sceneReference, "scene", scene.name, scene.environmentDesc ?? scene.desc)] : []),
+      ...(await Promise.all(
+        [...selectedEnvironmentReferenceImages, ...(fallbackEnvironmentReference ? [fallbackEnvironmentReference] : [])].map((asset) =>
+          buildSignedReferenceImage(asset, "environment", environment?.name ?? scene.name, environment?.desc ?? scene.desc),
+        ),
+      )),
       ...characterReferenceImages,
       ...propReferenceImages,
+      ...oppositeFrameReferences,
     ],
   };
 }
 
 export async function buildShotVideoJobInput(projectId: string, shotId: number): Promise<VideoJobInput> {
-  const { project, shot, scene, characters, props } = getProjectEntities(projectId, shotId);
+  const { project, shot, scene, environment, characters, props } = getProjectEntities(projectId, shotId);
+  const videoPrompt = shot.videoPrompt?.trim() || buildShotScriptFallbackText(shot);
+  const videoImageMode = shot.videoImageMode ?? "reference";
 
-  if (!(shot.videoPrompt ?? "").trim()) {
-    throw new Error("请先填写视频提示词");
+  if (!videoPrompt) {
+    throw new Error("请先填写分镜描述或运镜，或单独填写视频提示词");
   }
 
-  const selectedReferenceImage = getSelectedDoneAsset(shot.images, shot.selectedReferenceImageId);
-  if (!selectedReferenceImage) {
-    throw new Error("生成视频前，必须先应用该分镜的参考图。");
+  const selectedReferenceImage = getSelectedDoneShotAsset(shot.images, shot.selectedReferenceImageId, "reference");
+  const selectedFirstFrameImage = getSelectedDoneShotAsset(shot.images, shot.selectedFirstFrameImageId, "first_frame");
+  const selectedLastFrameImage = getSelectedDoneShotAsset(shot.images, shot.selectedLastFrameImageId, "last_frame");
+
+  if (videoImageMode === "reference" && !selectedReferenceImage) {
+    throw new Error("参考图模式下，生成视频前必须先应用该分镜的参考图。");
   }
 
-  const selectedFirstFrameImage = getSelectedDoneAsset(shot.images, shot.selectedFirstFrameImageId);
-  const selectedLastFrameImage = getSelectedDoneAsset(shot.images, shot.selectedLastFrameImageId);
-  const includeLastFrame = Boolean(selectedFirstFrameImage && selectedLastFrameImage);
-  const sceneReference = getSelectedDoneAsset(scene.referenceImages, scene.selectedReferenceImageId);
+  if (videoImageMode === "frame_pair" && (!selectedFirstFrameImage || !selectedLastFrameImage)) {
+    throw new Error("首尾帧模式下，生成视频前必须先同时应用首帧和尾帧。");
+  }
+
+  if (videoImageMode === "frame_pair") {
+    return {
+      prompt: videoPrompt,
+      styleGuide: project.styleGuide,
+      mode: shot.videoMode,
+      duration: shot.videoDuration,
+      aspectRatio: shot.videoAspectRatio,
+      sound: shot.videoSound,
+      imageList: [
+        await buildSignedVideoImage(selectedFirstFrameImage!, "first_frame", "首帧"),
+        await buildSignedVideoImage(selectedLastFrameImage!, "end_frame", "尾帧"),
+      ],
+    };
+  }
+
+  const selectedEnvironmentReferenceImages = (shot.environmentImageIds ?? [])
+    .map((assetId) => getSelectedDoneAsset(environment?.referenceImages, assetId))
+    .filter(isDefined);
+  const fallbackEnvironmentReference = selectedEnvironmentReferenceImages.length === 0
+    ? getSelectedDoneAsset(environment?.referenceImages, environment?.selectedReferenceImageId)
+    : undefined;
 
   const characterReferenceImages = await Promise.all(
     characters
@@ -172,18 +241,18 @@ export async function buildShotVideoJobInput(projectId: string, shotId: number):
   );
 
   const imageList: VideoJobInput["imageList"] = [
-    ...(sceneReference ? [await buildSignedVideoImage(sceneReference, "reference", scene.name ?? scene.desc ?? "场景参考图")] : []),
+    ...(await Promise.all(
+      [...selectedEnvironmentReferenceImages, ...(fallbackEnvironmentReference ? [fallbackEnvironmentReference] : [])].map((asset) =>
+        buildSignedVideoImage(asset, "reference", environment?.name ?? scene.name ?? scene.desc ?? "环境参考图"),
+      ),
+    )),
     ...characterReferenceImages,
     ...propReferenceImages,
-    await buildSignedVideoImage(selectedReferenceImage, "reference", "分镜参考图"),
-    ...(selectedFirstFrameImage ? [await buildSignedVideoImage(selectedFirstFrameImage, "first_frame", "首帧")] : []),
-    ...(includeLastFrame && selectedLastFrameImage
-      ? [await buildSignedVideoImage(selectedLastFrameImage, "end_frame", "尾帧")]
-      : []),
+    await buildSignedVideoImage(selectedReferenceImage!, "reference", "分镜参考图"),
   ];
 
   return {
-    prompt: shot.videoPrompt,
+    prompt: videoPrompt,
     styleGuide: project.styleGuide,
     mode: shot.videoMode,
     duration: shot.videoDuration,
