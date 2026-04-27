@@ -7,6 +7,8 @@ export default function LoadingCard({ asset, mediaType }) {
   const statusMessage = taskProgress?.message;
   const errorMessage = taskProgress?.error;
   const isFailed = effectiveStatus === "failed";
+  const isAudioVideo = mediaType === "video" && asset.hasAudio;
+  const mediaLabel = mediaType === "image" ? "图片" : isAudioVideo ? "音效" : "视频";
 
   return (
     <div
@@ -19,7 +21,7 @@ export default function LoadingCard({ asset, mediaType }) {
           isFailed ? "border-t-red-500" : "animate-spin border-t-black"
         }`}
       />
-      <div>{isFailed ? `${mediaType}生成失败` : `正在生成${mediaType === "image" ? "图片" : "视频"}`}</div>
+      <div>{isFailed ? `${mediaLabel}生成失败` : `正在生成${mediaLabel}`}</div>
       <div className="w-full rounded-full bg-gray-200">
         <div
           className={`h-2 rounded-full ${isFailed ? "bg-red-500" : "bg-black"}`}

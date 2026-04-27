@@ -17,6 +17,22 @@ function parseBase64Payload(input: string) {
 }
 
 function extensionFromMime(mimeType: string) {
+  if (mimeType.includes("mpeg") || mimeType.includes("mp3")) {
+    return "mp3";
+  }
+
+  if (mimeType.includes("wav")) {
+    return "wav";
+  }
+
+  if (mimeType.includes("aac")) {
+    return "aac";
+  }
+
+  if (mimeType.includes("m4a")) {
+    return "m4a";
+  }
+
   if (mimeType.includes("mp4")) {
     return "mp4";
   }
@@ -40,25 +56,26 @@ function extensionFromMime(mimeType: string) {
   return "png";
 }
 
-function buildStorageKey(kind: "images" | "videos", extension: string, projectCode: string) {
+function buildStorageKey(kind: "images" | "videos" | "audios", extension: string, projectCode: string) {
   const prefix = env.s3Prefix.replace(/^\/+|\/+$/g, "");
   return `${prefix}/${projectCode}/${kind}/${kind.slice(0, -1)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
 }
 
-export async function saveBufferAsset(buffer: Buffer, mimeType: string, kind: "images" | "videos", projectCode: string) {
+export async function saveBufferAsset(buffer: Buffer, mimeType: string, kind: "images" | "videos" | "audios", projectCode: string) {
   const extension = extensionFromMime(mimeType);
   const key = buildStorageKey(kind, extension, projectCode);
   return uploadAssetBuffer(buffer, key, mimeType);
 }
 
-export async function saveRemoteAsset(remoteUrl: string, kind: "images" | "videos", projectCode: string, fallbackMimeType?: string) {
+export async function saveRemoteAsset(remoteUrl: string, kind: "images" | "videos" | "audios", projectCode: string, fallbackMimeType?: string) {
   const response = await fetch(remoteUrl);
   if (!response.ok) {
     throw new Error(`Failed to fetch remote asset: ${remoteUrl} (${response.status})`);
   }
 
   const buffer = Buffer.from(await response.arrayBuffer());
-  const contentType = fallbackMimeType ?? response.headers.get("content-type") ?? (kind === "videos" ? "video/mp4" : "image/png");
+  const contentType =
+    fallbackMimeType ?? response.headers.get("content-type") ?? (kind === "videos" ? "video/mp4" : kind === "audios" ? "audio/mpeg" : "image/png");
   return saveBufferAsset(buffer, contentType, kind, projectCode);
 }
 

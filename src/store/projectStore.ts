@@ -24,7 +24,7 @@ function mapRowsById<T extends number | string>(rows: Array<Record<string, numbe
 function loadAssets(db: Database.Database, entityType: string, assetType: string) {
   const rows = db
     .prepare(
-      `SELECT id, entity_id as entityId, storage_key as storageKey, status, progress, task_id as taskId
+      `SELECT id, entity_id as entityId, storage_key as storageKey, status, progress, has_audio as hasAudio, task_id as taskId
        FROM assets
        WHERE entity_type = ? AND asset_type = ?
        ORDER BY created_at ASC`,
@@ -35,6 +35,7 @@ function loadAssets(db: Database.Database, entityType: string, assetType: string
       storageKey?: string;
       status: string;
       progress: number;
+      hasAudio: number;
       taskId?: string;
     }>;
 
@@ -46,6 +47,7 @@ function loadAssets(db: Database.Database, entityType: string, assetType: string
       storageKey: row.storageKey ?? undefined,
       status: row.status,
       progress: row.progress,
+      hasAudio: Boolean(row.hasAudio),
       taskId: row.taskId ?? undefined,
       kind: assetType === "reference" ? "reference" : "generated",
       shotImageType:
@@ -62,17 +64,18 @@ function loadAssets(db: Database.Database, entityType: string, assetType: string
   return grouped;
 }
 
-function patchAssets(list: Asset[], assetId: string, patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress">>) {
+function patchAssets(list: Asset[], assetId: string, patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress" | "hasAudio">>) {
   return list.map((asset) => (asset.id === assetId ? { ...asset, ...patch } : asset));
 }
 
-function patchAssetInProject(project: ProjectState, assetId: string, patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress">>) {
-  return {
-    ...project,
-    environments: (project.environments ?? []).map((environment) => ({
-      ...environment,
-      referenceImages: patchAssets(environment.referenceImages ?? [], assetId, patch),
-    })),
+function patchAssetInProject(project: ProjectState, assetId: string, patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress" | "hasAudio">>) {
+    return {
+      ...project,
+      environments: (project.environments ?? []).map((environment) => ({
+        ...environment,
+        panoramaImages: patchAssets(environment.panoramaImages ?? [], assetId, patch),
+        referenceImages: patchAssets(environment.referenceImages ?? [], assetId, patch),
+      })),
     characters: project.characters.map((character) => ({
       ...character,
       referenceImages: patchAssets(character.referenceImages ?? [], assetId, patch),
@@ -121,6 +124,15 @@ function patchEntitySelectedReferenceInProject(
   };
 }
 
+function patchEnvironmentSelectedPanoramaInProject(project: ProjectState, entityId: number, assetId: string) {
+  return {
+    ...project,
+    environments: (project.environments ?? []).map((environment) =>
+      environment.id === entityId ? { ...environment, selectedPanoramaImageId: environment.selectedPanoramaImageId ?? assetId } : environment,
+    ),
+  };
+}
+
 function appendAssetToProject(project: ProjectState, entityType: string, entityId: number, assetType: string, asset: Asset) {
   if (entityType === "environment") {
     return {
@@ -129,7 +141,10 @@ function appendAssetToProject(project: ProjectState, entityType: string, entityI
         environment.id === entityId
           ? {
               ...environment,
-              referenceImages: [...(environment.referenceImages ?? []), asset],
+              panoramaImages:
+                assetType === "environment_panorama" ? [...(environment.panoramaImages ?? []), asset] : (environment.panoramaImages ?? []),
+              referenceImages:
+                assetType === "environment_panorama" ? (environment.referenceImages ?? []) : [...(environment.referenceImages ?? []), asset],
             }
           : environment,
       ),
@@ -220,6 +235,8 @@ function aggregateProjectState(projectId: string): ProjectState {
   );
 
   const environmentReferenceAssets = loadAssets(db, "environment", "reference");
+  const environmentBackgroundAssets = loadAssets(db, "environment", "environment_background");
+  const environmentPanoramaAssets = loadAssets(db, "environment", "environment_panorama");
   const characterReferenceAssets = loadAssets(db, "character", "reference");
   const propReferenceAssets = loadAssets(db, "prop", "reference");
   const shotReferenceAssets = loadAssets(db, "shot", "shot_reference");
@@ -229,13 +246,15 @@ function aggregateProjectState(projectId: string): ProjectState {
 
   const environments = (
     db
-      .prepare("SELECT id, name, desc, selected_reference_asset_id as selectedReferenceAssetId FROM environments ORDER BY id ASC")
-      .all() as Array<{ id: number; name: string; desc: string; selectedReferenceAssetId?: string }>
+      .prepare("SELECT id, name, desc, selected_panorama_asset_id as selectedPanoramaAssetId, selected_reference_asset_id as selectedReferenceAssetId FROM environments ORDER BY id ASC")
+      .all() as Array<{ id: number; name: string; desc: string; selectedPanoramaAssetId?: string; selectedReferenceAssetId?: string }>
   ).map((row) => ({
     id: row.id,
     name: row.name,
     desc: row.desc,
-    referenceImages: environmentReferenceAssets.get(row.id) ?? [],
+    panoramaImages: environmentPanoramaAssets.get(row.id) ?? [],
+    selectedPanoramaImageId: row.selectedPanoramaAssetId ?? undefined,
+    referenceImages: [...(environmentBackgroundAssets.get(row.id) ?? []), ...(environmentReferenceAssets.get(row.id) ?? [])],
     selectedReferenceImageId: row.selectedReferenceAssetId ?? undefined,
   }));
 
@@ -398,8 +417,8 @@ function insertBaseEntities(
   mapRow: (row: any, index: number) => Record<string, unknown>,
 ) {
   const statement = db.prepare(
-    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, environment_id, " : ""}selected_reference_asset_id, created_at, updated_at)
-     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, @environmentId, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
+    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, environment_id, " : tableName === "environments" ? "selected_panorama_asset_id, " : ""}selected_reference_asset_id, created_at, updated_at)
+     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, @environmentId, " : tableName === "environments" ? "@selectedPanoramaAssetId, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
   );
   rows.forEach((row, index) => statement.run(mapRow(row, index)));
 }
@@ -589,6 +608,7 @@ export function setProjectState(projectId: string, project: ProjectState) {
       id: environment.id,
       name: environment.name ?? "",
       desc: environment.desc ?? "",
+      selectedPanoramaAssetId: environment.selectedPanoramaImageId ?? null,
       selectedReferenceAssetId: environment.selectedReferenceImageId ?? null,
       createdAt: now(),
       updatedAt: now(),
@@ -681,7 +701,10 @@ export function setProjectState(projectId: string, project: ProjectState) {
       });
     };
     normalized.characters.forEach((character) => writeAssets("character", character.id, "reference", character.referenceImages ?? []));
-    normalized.environments.forEach((environment) => writeAssets("environment", environment.id, "reference", environment.referenceImages ?? []));
+    normalized.environments.forEach((environment) => {
+      writeAssets("environment", environment.id, "environment_panorama", environment.panoramaImages ?? []);
+      writeAssets("environment", environment.id, "environment_background", environment.referenceImages ?? []);
+    });
     normalized.props.forEach((prop) => writeAssets("prop", prop.id, "reference", prop.referenceImages ?? []));
     normalized.shots.forEach((shot) => {
       insertShotEnvironmentImages(db, shot.id, shot.environmentImageIds ?? []);
@@ -702,6 +725,8 @@ export function setProjectEntities(projectId: string, scriptText: string, result
     id: Number(scene.id),
     name: `${scene.name ?? "场景"}环境`,
     desc: scene.environmentDesc ?? scene.desc ?? "",
+    panoramaImages: [],
+    selectedPanoramaImageId: undefined,
     referenceImages: [],
     selectedReferenceImageId: undefined,
   }));
@@ -850,12 +875,12 @@ export function setProjectFromAnalysis(projectId: string, scriptText: string, re
 export function updateProjectAsset(
   projectId: string,
   assetId: string,
-  patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress">>,
+  patch: Partial<Pick<Asset, "taskId" | "storageKey" | "status" | "progress" | "hasAudio">>,
 ) {
   const db = getProjectDb(projectId);
   const row = db
-    .prepare("SELECT id, storage_key as storageKey, status, progress, task_id as taskId FROM assets WHERE id = ?")
-    .get(assetId) as { id: string; storageKey?: string | null; status: string; progress: number; taskId?: string | null } | undefined;
+    .prepare("SELECT id, storage_key as storageKey, status, progress, has_audio as hasAudio, task_id as taskId FROM assets WHERE id = ?")
+    .get(assetId) as { id: string; storageKey?: string | null; status: string; progress: number; hasAudio: number; taskId?: string | null } | undefined;
 
   if (!row) {
     return undefined;
@@ -865,6 +890,7 @@ export function updateProjectAsset(
     storageKey: Object.prototype.hasOwnProperty.call(patch, "storageKey") ? patch.storageKey ?? null : row.storageKey ?? null,
     status: Object.prototype.hasOwnProperty.call(patch, "status") ? patch.status ?? row.status : row.status,
     progress: Object.prototype.hasOwnProperty.call(patch, "progress") ? patch.progress ?? row.progress : row.progress,
+    hasAudio: Object.prototype.hasOwnProperty.call(patch, "hasAudio") ? (patch.hasAudio ? 1 : 0) : row.hasAudio,
     taskId: Object.prototype.hasOwnProperty.call(patch, "taskId") ? patch.taskId ?? null : row.taskId ?? null,
   };
 
@@ -873,6 +899,7 @@ export function updateProjectAsset(
      SET storage_key = @storageKey,
          status = @status,
          progress = @progress,
+         has_audio = @hasAudio,
          task_id = @taskId,
          updated_at = @updatedAt
      WHERE id = @id`,
@@ -881,6 +908,7 @@ export function updateProjectAsset(
     storageKey: next.storageKey,
     status: next.status,
     progress: next.progress,
+    hasAudio: next.hasAudio,
     taskId: next.taskId,
     updatedAt: now(),
   });
@@ -891,6 +919,7 @@ export function updateProjectAsset(
       storageKey: next.storageKey ?? undefined,
       status: next.status as Asset["status"],
       progress: next.progress,
+      hasAudio: Boolean(next.hasAudio),
       taskId: next.taskId ?? undefined,
     }));
   }
@@ -901,8 +930,8 @@ export function updateProjectAsset(
 export function createProjectAsset(projectId: string, entityType: string, entityId: number, assetType: string, asset: Asset) {
   const db = getProjectDb(projectId);
   db.prepare(
-    `INSERT INTO assets (id, entity_type, entity_id, asset_type, storage_key, status, progress, task_id, created_at, updated_at)
-     VALUES (@id, @entityType, @entityId, @assetType, @storageKey, @status, @progress, @taskId, @createdAt, @updatedAt)`,
+    `INSERT INTO assets (id, entity_type, entity_id, asset_type, storage_key, status, progress, has_audio, task_id, created_at, updated_at)
+     VALUES (@id, @entityType, @entityId, @assetType, @storageKey, @status, @progress, @hasAudio, @taskId, @createdAt, @updatedAt)`,
   ).run({
     id: asset.id,
     entityType,
@@ -911,6 +940,7 @@ export function createProjectAsset(projectId: string, entityType: string, entity
     storageKey: asset.storageKey ?? null,
     status: asset.status,
     progress: asset.progress ?? 0,
+    hasAudio: asset.hasAudio ? 1 : 0,
     taskId: asset.taskId ?? null,
     createdAt: now(),
     updatedAt: now(),
@@ -934,7 +964,36 @@ export function selectEntityReferenceAssetIfUnset(projectId: string, assetId: st
     )
     .get(assetId) as { entityType: string; entityId: number; assetType: string; status: string } | undefined;
 
-  if (!asset || asset.assetType !== "reference" || asset.status !== "done") {
+  if (!asset || asset.status !== "done") {
+    return getProjectState(projectId);
+  }
+
+  if (asset.assetType === "environment_panorama" && asset.entityType === "environment") {
+    const result = db
+      .prepare(
+        `UPDATE environments
+         SET selected_panorama_asset_id = @assetId,
+             updated_at = @updatedAt
+         WHERE id = @entityId
+           AND selected_panorama_asset_id IS NULL`,
+      )
+      .run({
+        assetId,
+        entityId: asset.entityId,
+        updatedAt: now(),
+      });
+
+    if (result.changes > 0) {
+      const cached = projectCache.get(projectId);
+      if (cached) {
+        projectCache.set(projectId, patchEnvironmentSelectedPanoramaInProject(cached, asset.entityId, assetId));
+      }
+    }
+
+    return getProjectState(projectId);
+  }
+
+  if (!["reference", "environment_background"].includes(asset.assetType)) {
     return getProjectState(projectId);
   }
 

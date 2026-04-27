@@ -1,4 +1,4 @@
-export type TaskType = "image" | "video" | "script" | "scene_shots";
+export type TaskType = "image" | "video" | "video_audio" | "script" | "scene_shots";
 
 export type TaskStatus = "pending" | "running" | "done" | "failed";
 
@@ -12,6 +12,7 @@ export type Asset = {
   status: TaskStatus;
   progress: number;
   kind?: "reference" | "generated";
+  hasAudio?: boolean;
   shotImageType?: "reference" | "first_frame" | "last_frame";
 };
 
@@ -58,6 +59,8 @@ export type Environment = {
   id: number;
   name: string;
   desc: string;
+  panoramaImages?: Asset[];
+  selectedPanoramaImageId?: string;
   referenceImages?: Asset[];
   selectedReferenceImageId?: string;
 };
@@ -188,4 +191,11 @@ export type VideoJobInput = {
     role: "reference" | "first_frame" | "end_frame";
     name?: string;
   }>;
+};
+
+export type VideoAudioJobInput = {
+  projectCode?: string;
+  shotId: number;
+  videoAssetId: string;
+  soundEffectPrompt?: string;
 };

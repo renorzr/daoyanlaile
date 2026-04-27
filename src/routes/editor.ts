@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { touchProject } from "../db/projectsIndex.js";
 import { hydrateProjectState } from "../services/assetModel.js";
+import { signAssetUrl } from "../utils/objectStorage.js";
 import { createProjectShot, getProjectState, setProjectState } from "../store/projectStore.js";
 import type { Asset, ProjectState } from "../types.js";
 
@@ -16,7 +17,11 @@ type ShotImageType = "reference" | "first_frame" | "last_frame";
 function cloneProject(project: ProjectState): ProjectState {
   return {
     ...project,
-    environments: (project.environments ?? []).map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
+    environments: (project.environments ?? []).map((item) => ({
+      ...item,
+      panoramaImages: [...(item.panoramaImages ?? [])],
+      referenceImages: [...(item.referenceImages ?? [])],
+    })),
     characters: project.characters.map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
     scenes: project.scenes.map((item) => ({ ...item })),
     props: project.props.map((item) => ({ ...item, referenceImages: [...(item.referenceImages ?? [])] })),
@@ -29,7 +34,8 @@ function getAssetCollection(project: ProjectState, entityType: string, entityId:
     return project.characters.find((item) => item.id === entityId)?.referenceImages;
   }
   if (entityType === "environment") {
-    return project.environments.find((item) => item.id === entityId)?.referenceImages;
+    const environment = project.environments.find((item) => item.id === entityId);
+    return assetType === "environment_panorama" ? environment?.panoramaImages : environment?.referenceImages;
   }
   if (entityType === "prop") {
     return project.props.find((item) => item.id === entityId)?.referenceImages;
@@ -44,6 +50,7 @@ function getAssetCollection(project: ProjectState, entityType: string, entityId:
 function updateAssetInProject(project: ProjectState, assetId: string, updater: (asset: Asset) => Asset) {
   const nextProject = cloneProject(project);
   const collections = [
+    ...(nextProject.environments ?? []).map((item) => item.panoramaImages ?? []),
     ...(nextProject.environments ?? []).map((item) => item.referenceImages ?? []),
     ...nextProject.characters.map((item) => item.referenceImages ?? []),
     ...nextProject.props.map((item) => item.referenceImages ?? []),
@@ -69,7 +76,9 @@ function removeAssetFromProject(project: ProjectState, assetId: string) {
     if (item.selectedReferenceImageId === assetId) item.selectedReferenceImageId = undefined;
   });
   (nextProject.environments ?? []).forEach((item) => {
+    item.panoramaImages = (item.panoramaImages ?? []).filter((asset) => asset.id !== assetId);
     item.referenceImages = (item.referenceImages ?? []).filter((asset) => asset.id !== assetId);
+    if (item.selectedPanoramaImageId === assetId) item.selectedPanoramaImageId = undefined;
     if (item.selectedReferenceImageId === assetId) item.selectedReferenceImageId = undefined;
   });
   nextProject.props.forEach((item) => {
@@ -85,6 +94,48 @@ function removeAssetFromProject(project: ProjectState, assetId: string) {
     if (shot.selectedVideoId === assetId) shot.selectedVideoId = undefined;
   });
   return nextProject;
+}
+
+function getAssetById(project: ProjectState, assetId: string) {
+  for (const environment of project.environments ?? []) {
+    const panoramaAsset = (environment.panoramaImages ?? []).find((asset) => asset.id === assetId);
+    if (panoramaAsset) {
+      return panoramaAsset;
+    }
+
+    const backgroundAsset = (environment.referenceImages ?? []).find((asset) => asset.id === assetId);
+    if (backgroundAsset) {
+      return backgroundAsset;
+    }
+  }
+
+  for (const character of project.characters) {
+    const asset = (character.referenceImages ?? []).find((item) => item.id === assetId);
+    if (asset) {
+      return asset;
+    }
+  }
+
+  for (const prop of project.props) {
+    const asset = (prop.referenceImages ?? []).find((item) => item.id === assetId);
+    if (asset) {
+      return asset;
+    }
+  }
+
+  for (const shot of project.shots) {
+    const imageAsset = (shot.images ?? []).find((asset) => asset.id === assetId);
+    if (imageAsset) {
+      return imageAsset;
+    }
+
+    const videoAsset = (shot.videos ?? []).find((asset) => asset.id === assetId);
+    if (videoAsset) {
+      return videoAsset;
+    }
+  }
+
+  return undefined;
 }
 
 function moveShotImageType(project: ProjectState, shotId: number, assetId: string, targetType: ShotImageType, reply: EditorReply) {
@@ -384,7 +435,7 @@ export async function registerEditorRoutes(app: FastifyInstance) {
       const scene = project.scenes.find((item) => item.id === shot.sceneId);
       const environment = (project.environments ?? []).find((item) => item.id === scene?.environmentId);
       const validAssetIds = new Set((environment?.referenceImages ?? []).map((asset) => asset.id));
-      const nextAssetIds = (body?.assetIds ?? []).filter((assetId) => validAssetIds.has(assetId));
+      const nextAssetIds = (body?.assetIds ?? []).filter((assetId) => validAssetIds.has(assetId)).slice(0, 1);
 
       return {
         ...project,
@@ -423,6 +474,35 @@ export async function registerEditorRoutes(app: FastifyInstance) {
   app.post<{ Querystring: EditorQuery; Params: { id: string } }>("/api/shots/:id/move-up", moveShot("up"));
   app.post<{ Querystring: EditorQuery; Params: { id: string } }>("/api/shots/:id/move-down", moveShot("down"));
 
+  app.get<{ Querystring: EditorQuery; Params: { id: string } }>(
+    "/api/assets/:id/content",
+    async (request, reply) => {
+      const projectId = request.query.projectId;
+      if (!projectId) {
+        return reply.code(400).send({ error: "projectId is required" });
+      }
+
+      const project = getProjectState(projectId);
+      const asset = getAssetById(project, String(request.params.id ?? ""));
+      if (!asset?.storageKey) {
+        return reply.code(404).send({ error: "Asset not found" });
+      }
+
+      const signedUrl = await signAssetUrl(asset.storageKey);
+      const response = await fetch(signedUrl);
+      if (!response.ok) {
+        return reply.code(response.status).send({ error: "Failed to fetch asset content" });
+      }
+
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      const cacheControl = response.headers.get("cache-control") ?? "private, max-age=300";
+      const buffer = Buffer.from(await response.arrayBuffer());
+      reply.header("Content-Type", contentType);
+      reply.header("Cache-Control", cacheControl);
+      return reply.send(buffer);
+    },
+  );
+
   app.post<{ Querystring: EditorQuery; Body: { entityType?: string; entityId?: number; assetType?: string; asset?: Record<string, unknown> } }>(
     "/api/assets",
     withProject((project, request, reply) => {
@@ -455,6 +535,29 @@ export async function registerEditorRoutes(app: FastifyInstance) {
   app.delete<{ Querystring: EditorQuery; Params: { id: string } }>(
     "/api/assets/:id",
     withProject((project, request) => removeAssetFromProject(project, (request.params as { id: string }).id)),
+  );
+
+  app.post<{ Querystring: EditorQuery; Params: { id: string }; Body: { assetId?: string } }>(
+    "/api/environments/:id/select-panorama",
+    withProject((project, request, reply) => {
+      const environmentId = Number((request.params as { id: string }).id);
+      const assetId = (request.body as { assetId?: string } | undefined)?.assetId;
+      const environment = (project.environments ?? []).find((item) => item.id === environmentId);
+      if (!environment) {
+        reply.code(404).send({ error: "Environment not found" });
+        return undefined;
+      }
+      if (!assetId || !(environment.panoramaImages ?? []).some((asset) => asset.id === assetId)) {
+        reply.code(400).send({ error: "assetId is required" });
+        return undefined;
+      }
+      return {
+        ...project,
+        environments: (project.environments ?? []).map((item) =>
+          item.id === environmentId ? { ...item, selectedPanoramaImageId: assetId } : item,
+        ),
+      };
+    }),
   );
 
   app.post<{ Querystring: EditorQuery; Params: { id: string }; Body: { assetId?: string } }>(

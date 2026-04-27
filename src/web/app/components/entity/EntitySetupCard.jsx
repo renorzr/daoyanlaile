@@ -4,10 +4,11 @@ import { previewReferencePrompt } from "../../../lib/taskApi.js";
 import { useStoryboardStore } from "../../../store/storyboardStore.js";
 import AssetCard from "../AssetCard.jsx";
 import EmptyState from "../EmptyState.jsx";
+import PanoramaCameraModal from "../panorama/PanoramaCameraModal.jsx";
 import PromptPreviewModal from "../PromptPreviewModal.jsx";
 
 function getEnvironmentGenerationIssue(entity) {
-  return entity.desc?.trim() ? "" : "生成环境图前，请先填写环境描述。";
+  return entity.desc?.trim() ? "" : "生成全景环境图前，请先填写环境描述。";
 }
 
 function getCharacterLinkedProps(entity, props) {
@@ -19,12 +20,14 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const generateEntityReferenceImage = useStoryboardStore((state) => state.generateEntityReferenceImage);
   const removeEntityReferenceAsset = useStoryboardStore((state) => state.removeEntityReferenceAsset);
   const selectEntityReferenceAsset = useStoryboardStore((state) => state.selectEntityReferenceAsset);
+  const selectEnvironmentPanoramaAsset = useStoryboardStore((state) => state.selectEnvironmentPanoramaAsset);
+  const createEnvironmentBackgroundImage = useStoryboardStore((state) => state.createEnvironmentBackgroundImage);
   const updateEntityField = useStoryboardStore((state) => state.updateEntityField);
   const commitEntityField = useStoryboardStore((state) => state.commitEntityField);
   const environments = useStoryboardStore((state) => state.environments);
   const characters = useStoryboardStore((state) => state.characters);
   const props = useStoryboardStore((state) => state.props);
-  const generating = (entity.referenceImages ?? []).some(
+  const generating = (entityType === "environment" ? entity.panoramaImages : entity.referenceImages ?? []).some(
     (asset) => asset.status === "pending" || asset.status === "running",
   );
   const selectedCharacterIds = entity.characterIds ?? [];
@@ -36,6 +39,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const [promptPreview, setPromptPreview] = useState({ prompt: "", error: "" });
   const [nameDraft, setNameDraft] = useState(entity.name ?? "");
   const [descDraft, setDescDraft] = useState(entity.desc ?? "");
+  const [cameraAsset, setCameraAsset] = useState(null);
   const actionMenuRef = useRef(null);
 
   useEffect(() => {
@@ -156,7 +160,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
           ) : null}
         </div>
         <div ref={actionMenuRef} className="relative flex items-start gap-2">
-          {entityType !== "scene" ? (
+          {entityType !== "scene" && entityType !== "environment" ? (
           <button
             className="rounded bg-black px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:bg-gray-300"
             onClick={() => generateEntityReferenceImage(entityType, entity.id)}
@@ -191,7 +195,63 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
         </div>
       </div>
       {sceneGenerationIssue ? <div className="mb-3 text-sm text-amber-700">{sceneGenerationIssue}</div> : null}
-      {entityType !== "scene" ? <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      {entityType === "environment" ? (
+        <div className="space-y-4">
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium">全景图</div>
+                <div className="text-xs text-gray-500">生成 360 全景环境图，点击图片进入相机拍摄背景图。</div>
+              </div>
+              <button
+                type="button"
+                className="rounded bg-black px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:bg-gray-300"
+                onClick={() => generateEntityReferenceImage(entityType, entity.id)}
+                disabled={generateDisabled}
+                title={sceneGenerationIssue || undefined}
+              >
+                {generating ? "生成中..." : "生成全景图"}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {(entity.panoramaImages ?? []).map((asset) => (
+                <AssetCard
+                  key={asset.id}
+                  asset={asset}
+                  isSelected={entity.selectedPanoramaImageId === asset.id}
+                  mediaType="image"
+                  selectLabel="设为主全景图"
+                  onSelect={() => asset.status === "done" && selectEnvironmentPanoramaAsset(entity.id, asset.id)}
+                  onDelete={() => removeEntityReferenceAsset(entityType, entity.id, asset.id)}
+                  onPreview={() => asset.url && setCameraAsset(asset)}
+                />
+              ))}
+              {(entity.panoramaImages ?? []).length === 0 ? <EmptyState label="暂无全景图，先生成一张。" /> : null}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-sm font-medium">背景图</div>
+            <div className="mb-2 text-xs text-gray-500">背景图会像现在的环境图一样，被分镜参考图、首帧、尾帧和视频参考模式使用。</div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              {(entity.referenceImages ?? []).map((asset) => (
+                <AssetCard
+                  key={asset.id}
+                  asset={asset}
+                  isSelected={entity.selectedReferenceImageId === asset.id}
+                  mediaType="image"
+                  selectLabel="设为默认背景图"
+                  onSelect={() => asset.status === "done" && selectEntityReferenceAsset(entityType, entity.id, asset.id)}
+                  onDelete={() => removeEntityReferenceAsset(entityType, entity.id, asset.id)}
+                  onPreview={() => asset.url && onPreviewImage(asset)}
+                />
+              ))}
+              {(entity.referenceImages ?? []).length === 0 ? <EmptyState label="还没有背景图，先打开全景相机拍一张。" /> : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {entityType !== "scene" && entityType !== "environment" ? <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {(entity.referenceImages ?? []).map((asset) => (
           <AssetCard
             key={asset.id}
@@ -305,6 +365,15 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
         prompt={promptPreview.prompt}
         error={promptPreview.error}
         onClose={() => setPromptPreview({ prompt: "", error: "" })}
+      />
+      <PanoramaCameraModal
+        asset={cameraAsset}
+        open={Boolean(cameraAsset)}
+        environmentName={entity.name ?? "环境"}
+        onClose={() => setCameraAsset(null)}
+        onCapture={async (imageBase64) => {
+          await createEnvironmentBackgroundImage(entity.id, imageBase64);
+        }}
       />
     </div>
   );

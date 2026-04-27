@@ -274,7 +274,7 @@ describe("editor routes", () => {
     });
     assert.equal(imagePreviewRes.statusCode, 200);
     const imagePreview = imagePreviewRes.json();
-    assert.match(imagePreview.prompt, /场景环境：晨雾弥漫的山林空地/);
+    assert.doesNotMatch(imagePreview.prompt, /场景环境：/);
     assert.match(imagePreview.prompt, /图片3: 青铜剑（道具）/);
     assert.doesNotMatch(imagePreview.prompt, /道具：一柄旧青铜剑/);
     assert.doesNotMatch(imagePreview.prompt, /一条褪色灰布条/);
@@ -462,6 +462,100 @@ describe("editor routes", () => {
     });
     assert.equal(previewRes.statusCode, 400);
     assert.equal(previewRes.json().error, "参考图模式下，生成视频前必须先应用该分镜的参考图。");
+  });
+
+  it("creates a pending derived video asset when generating sound effects for a video candidate", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-g3", name: "Demo G3" },
+    });
+    const project = created.json();
+
+    setProjectState(project.id, {
+      scriptText: "",
+      styleGuide: "",
+      environments: [],
+      characters: [],
+      scenes: [{ id: 1, name: "室内", desc: "室内", environmentId: undefined, characterIds: [], propIds: [] }],
+      props: [],
+      shots: [
+        {
+          id: 1,
+          order: 1,
+          description: "人物停下",
+          dialogue: "",
+          camera: "固定",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [],
+          propIds: [],
+          environmentImageIds: [],
+          images: [],
+          videos: [{ id: "video-source", storageKey: "assets/source.mp4", status: "done", progress: 1 }],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: "video-source",
+          selectedFirstFrameImageId: undefined,
+          selectedLastFrameImageId: undefined,
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+      ],
+    });
+
+    const generateRes = await app.inject({
+      method: "POST",
+      url: `/api/generate-video-audio?projectId=${project.id}`,
+      payload: { shotId: 1, videoAssetId: "video-source", soundEffectPrompt: "脚步和风声" },
+    });
+    assert.equal(generateRes.statusCode, 202);
+    const body = generateRes.json();
+    assert.equal(typeof body.taskId, "string");
+    assert.equal(body.asset.status, "pending");
+
+    const nextProject = getProjectState(project.id);
+    assert.equal(nextProject.shots[0].videos.length, 2);
+    assert.equal(nextProject.shots[0].videos[1].id, body.asset.id);
+    assert.ok(["pending", "running"].includes(nextProject.shots[0].videos[1].status));
+    assert.equal(nextProject.shots[0].videos[1].taskId, body.taskId);
+  });
+
+  it("stores generated environment images in panorama assets", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-p1", name: "Demo P1" },
+    });
+    const project = created.json();
+
+    setProjectState(project.id, {
+      scriptText: "",
+      styleGuide: "国风",
+      environments: [{ id: 1, name: "古街", desc: "夜色古街", panoramaImages: [], selectedPanoramaImageId: undefined, referenceImages: [], selectedReferenceImageId: undefined }],
+      characters: [],
+      scenes: [{ id: 1, name: "古街", desc: "古街", environmentId: 1, characterIds: [], propIds: [] }],
+      props: [],
+      shots: [],
+    });
+
+    const generateRes = await app.inject({
+      method: "POST",
+      url: `/api/generate-reference-image?projectId=${project.id}`,
+      payload: { entityId: 1, entityType: "environment", name: "古街环境", desc: "夜色古街", styleGuide: "国风", characters: [], props: [] },
+    });
+    assert.equal(generateRes.statusCode, 202);
+
+    const nextProject = getProjectState(project.id);
+    assert.equal(nextProject.environments[0].panoramaImages?.length, 1);
+    assert.equal(nextProject.environments[0].referenceImages?.length, 0);
   });
 
   it("persists linked asset state from backend task lifecycle", () => {

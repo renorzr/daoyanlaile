@@ -62,6 +62,13 @@ export function generateVideo(projectId, payload) {
   });
 }
 
+export function generateVideoAudio(projectId, payload) {
+  return request(withProjectId("/generate-video-audio", projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function previewVideoPrompt(projectId, payload) {
   return request(withProjectId("/preview-video-prompt", projectId), {
     method: "POST",
@@ -256,6 +263,20 @@ export function selectEnvironmentReference(projectId, environmentId, assetId) {
   return request(withProjectId(`/environments/${environmentId}/select-reference`, projectId), {
     method: "POST",
     body: JSON.stringify({ assetId }),
+  });
+}
+
+export function selectEnvironmentPanorama(projectId, environmentId, assetId) {
+  return request(withProjectId(`/environments/${environmentId}/select-panorama`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
+export function createEnvironmentBackgroundImage(projectId, environmentId, payload) {
+  return request(withProjectId(`/environments/${environmentId}/background-images`, projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

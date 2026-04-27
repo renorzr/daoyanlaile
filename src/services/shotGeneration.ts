@@ -163,7 +163,7 @@ export async function buildShotImageJobInput(projectId: string, shotId: number, 
     ]
       .filter(Boolean)
       .join("\n"),
-    scene: environment?.desc ?? scene.desc ?? "",
+    scene: "",
     characters: [],
     props: [],
     referenceImages: [

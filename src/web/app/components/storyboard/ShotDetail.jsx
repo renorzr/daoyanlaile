@@ -1,4 +1,5 @@
 import { useStoryboardStore } from "../../../store/storyboardStore.js";
+import AssetCard from "../AssetCard.jsx";
 import CharacterList from "../entity/CharacterList.jsx";
 import PropList from "../entity/PropList.jsx";
 import LabeledTextarea from "../LabeledTextarea.jsx";
@@ -25,12 +26,7 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
   const relatedProps = props.filter((item) => shot.propIds.includes(item.id));
   const environment = environments.find((item) => item.id === scene?.environmentId);
   const selectedSceneAsset = environment?.referenceImages?.find((asset) => asset.id === environment.selectedReferenceImageId);
-  const selectedEnvironmentAssets = (environment?.referenceImages ?? []).filter((asset) => shot.environmentImageIds.includes(asset.id));
-
-  function toggleSelection(currentIds, id, onChange) {
-    const next = currentIds.includes(id) ? currentIds.filter((item) => item !== id) : [...currentIds, id];
-    onChange(next);
-  }
+  const appliedEnvironmentAssetId = shot.environmentImageIds[0];
 
   return (
     <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4">
@@ -71,7 +67,7 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
       </section>
 
       <section>
-        <h3 className="mb-2 font-semibold">场景环境</h3>
+        <h3 className="mb-2 font-semibold">场景背景</h3>
         <div className="flex items-start gap-3 max-md:flex-col">
           <button
             type="button"
@@ -82,32 +78,46 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
             {selectedSceneAsset ? (
               <img src={selectedSceneAsset.url} alt={environment?.name ?? scene?.name ?? "environment"} className="h-full w-full object-contain" />
             ) : (
-              <span className="text-xs text-gray-400">暂无环境图</span>
+               <span className="text-xs text-gray-400">暂无默认背景图</span>
             )}
           </button>
           <SceneSelector shot={shot} scene={scene} scenes={scenes} />
         </div>
         {environment ? (
           <div className="mt-3">
-            <div className="mb-2 text-sm font-medium">当前分镜使用的环境图</div>
+            <div className="mb-2 text-sm font-medium">当前分镜使用的背景图</div>
             <div className="grid gap-3 lg:grid-cols-3">
               {(environment.referenceImages ?? []).map((asset) => {
-                const selected = shot.environmentImageIds.includes(asset.id);
+                const isApplied = appliedEnvironmentAssetId === asset.id;
+                const isDefault = !appliedEnvironmentAssetId && environment.selectedReferenceImageId === asset.id;
                 return (
-                  <button
+                  <AssetCard
                     key={asset.id}
-                    type="button"
-                    className={`overflow-hidden rounded border ${selected ? "border-black ring-2 ring-black" : "border-gray-300"}`}
-                    onClick={() =>
-                      toggleSelection(shot.environmentImageIds, asset.id, (next) => updateShotEnvironmentImages(shot.id, next))
+                    asset={asset}
+                    isSelected={isApplied}
+                    mediaType="image"
+                    selectLabel="设为应用"
+                    onSelect={() => updateShotEnvironmentImages(shot.id, [asset.id])}
+                    onDelete={() => {}}
+                    onPreview={() => asset.url && onPreviewImage(asset)}
+                    subtitle={environment.name}
+                    extraBadges={isDefault ? [{ label: "默认背景图", className: "bg-sky-500 text-white" }] : []}
+                    deletable={false}
+                    menuActions={
+                      isApplied
+                        ? [
+                            {
+                              label: "改用默认背景图",
+                              onClick: () => updateShotEnvironmentImages(shot.id, []),
+                            },
+                          ]
+                        : []
                     }
-                  >
-                    {asset.url ? <img src={asset.url} alt={environment.name} className="aspect-video h-full w-full object-contain bg-gray-50" /> : <div className="flex aspect-video items-center justify-center bg-gray-100 text-xs text-gray-400">未完成</div>}
-                  </button>
+                  />
                 );
               })}
             </div>
-            {selectedEnvironmentAssets.length === 0 ? <div className="mt-2 text-xs text-gray-500">未单独选择时，会默认使用环境主图。</div> : null}
+            {!appliedEnvironmentAssetId ? <div className="mt-2 text-xs text-gray-500">未单独选择时，会默认使用环境默认背景图。</div> : null}
           </div>
         ) : (
           <div className="mt-2 text-xs text-gray-500">当前场景未关联环境。</div>
@@ -128,7 +138,12 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
                   key={character.id}
                   type="button"
                   className={`rounded border px-3 py-2 text-sm ${selected ? "border-black bg-black text-white" : "border-gray-300 bg-white text-gray-700"}`}
-                  onClick={() => toggleSelection(shot.characterIds, character.id, (next) => updateShotCharacters(shot.id, next))}
+                    onClick={() => {
+                      const next = shot.characterIds.includes(character.id)
+                        ? shot.characterIds.filter((item) => item !== character.id)
+                        : [...shot.characterIds, character.id];
+                      updateShotCharacters(shot.id, next);
+                    }}
                 >
                   {character.name}
                 </button>
@@ -151,7 +166,12 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
                   key={prop.id}
                   type="button"
                   className={`rounded border px-3 py-2 text-sm ${selected ? "border-black bg-black text-white" : "border-gray-300 bg-white text-gray-700"}`}
-                  onClick={() => toggleSelection(shot.propIds, prop.id, (next) => updateShotProps(shot.id, next))}
+                    onClick={() => {
+                      const next = shot.propIds.includes(prop.id)
+                        ? shot.propIds.filter((item) => item !== prop.id)
+                        : [...shot.propIds, prop.id];
+                      updateShotProps(shot.id, next);
+                    }}
                 >
                   {prop.name}
                 </button>

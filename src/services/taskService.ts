@@ -1,6 +1,7 @@
-import type { ImageJobInput, TaskType, VideoJobInput } from "../types.js";
+import type { ImageJobInput, TaskType, VideoAudioJobInput, VideoJobInput } from "../types.js";
 import { getProjectById } from "../db/projectsIndex.js";
-import { imageQueue, videoQueue } from "../queue/index.js";
+import { imageQueue, videoAudioQueue, videoQueue } from "../queue/index.js";
+import { KlingVideoToAudioProvider } from "../providers/kling/videoToAudioProvider.js";
 import { KlingVideoProvider } from "../providers/kling/videoProvider.js";
 import { selectEntityReferenceAssetIfUnset, updateProjectAsset } from "../store/projectStore.js";
 import {
@@ -14,8 +15,10 @@ import {
 } from "../store/taskStore.js";
 import { createId } from "../utils/ids.js";
 import { saveRemoteAsset } from "../utils/assetStorage.js";
+import { finalizeVideoAudioTask } from "./videoAudioService.js";
 
 const klingVideoProvider = new KlingVideoProvider();
+const klingVideoToAudioProvider = new KlingVideoToAudioProvider();
 
 function syncTaskAsset(projectId: string, taskId: string, patch: { taskId?: string; storageKey?: string; status?: "pending" | "running" | "done" | "failed"; progress?: number }) {
   const task = getTask(projectId, taskId);
@@ -42,6 +45,14 @@ export async function enqueueVideoTask(projectId: string, input: VideoJobInput, 
   return taskId;
 }
 
+export async function enqueueVideoAudioTask(projectId: string, input: VideoAudioJobInput, assetId?: string) {
+  const taskId = createId();
+  createTask({ id: taskId, projectId, type: "video_audio", input, assetId });
+  syncTaskAsset(projectId, taskId, { taskId, status: "pending", progress: 0 });
+  await videoAudioQueue.add("generate-video-audio", { taskId, projectId, input });
+  return taskId;
+}
+
 export function getTaskById(projectId: string, taskId: string) {
   return getTask(projectId, taskId);
 }
@@ -56,10 +67,15 @@ export async function refreshTaskById(projectId: string, taskId: string) {
     return task;
   }
 
-  const status = await klingVideoProvider.getStatus(task.providerTaskId);
+  const status = task.type === "video_audio"
+    ? await klingVideoToAudioProvider.getStatus(task.providerTaskId)
+    : await klingVideoProvider.getStatus(task.providerTaskId);
   setTaskProvider(projectId, taskId, { providerStatus: status.status });
 
-  if (status.status === "done" && status.url) {
+  if (task.type === "video_audio" && status.status === "done" && status.audioUrl) {
+    const output = await finalizeVideoAudioTask(projectId, taskId, task.input as VideoAudioJobInput, status.audioUrl);
+    setTaskDone(projectId, taskId, output);
+  } else if (status.status === "done" && status.url) {
     const project = getProjectById(projectId);
     if (!project) {
       throw new Error("Project not found");

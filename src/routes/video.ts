@@ -3,10 +3,17 @@ import type { FastifyInstance } from "fastify";
 import { createPendingGenerationTask } from "../services/generationTask.js";
 import { buildVideoPrompt } from "../services/videoPrompt.js";
 import { buildShotVideoJobInput } from "../services/shotGeneration.js";
-import { enqueueVideoTask } from "../services/taskService.js";
+import { enqueueVideoAudioTask, enqueueVideoTask } from "../services/taskService.js";
+import { getProjectState } from "../store/projectStore.js";
 
 type GenerateVideoBody = {
   shotId?: number;
+};
+
+type GenerateVideoAudioBody = {
+  shotId?: number;
+  videoAssetId?: string;
+  soundEffectPrompt?: string;
 };
 
 type VideoQuery = {
@@ -53,10 +60,67 @@ export async function registerVideoRoutes(app: FastifyInstance) {
         entityId: input.shotId,
         assetType: "generated_video",
         asset: {
+          hasAudio: true,
           status: "pending",
           progress: 0,
         },
         enqueue: (assetId) => enqueueVideoTask(projectId, jobInput, assetId),
+      });
+      return reply.code(202).send(result);
+    } catch (error) {
+      return sendRouteError(reply, error);
+    }
+  });
+
+  app.post<{ Querystring: VideoQuery; Body: GenerateVideoAudioBody }>("/api/generate-video-audio", async (request, reply) => {
+    const projectId = request.query.projectId;
+    if (!projectId) {
+      return reply.code(400).send({ error: "projectId is required" });
+    }
+
+    const shotId = Number(request.body?.shotId);
+    const videoAssetId = String(request.body?.videoAssetId ?? "").trim();
+    const soundEffectPrompt = typeof request.body?.soundEffectPrompt === "string" ? request.body.soundEffectPrompt : "";
+
+    if (!Number.isFinite(shotId)) {
+      return reply.code(400).send({ error: "shotId is required" });
+    }
+
+    if (!videoAssetId) {
+      return reply.code(400).send({ error: "videoAssetId is required" });
+    }
+
+    const project = getProjectState(projectId);
+    const shot = project.shots.find((item) => item.id === shotId);
+    const sourceVideo = shot?.videos.find((item) => item.id === videoAssetId);
+    if (!shot) {
+      return reply.code(404).send({ error: "Shot not found" });
+    }
+
+    if (!sourceVideo || sourceVideo.status !== "done" || !sourceVideo.storageKey) {
+      return reply.code(400).send({ error: "请先选择一个已生成完成的视频候选再生成音效。" });
+    }
+
+    try {
+      const result = await createPendingGenerationTask({
+        projectId,
+        entityType: "shot",
+        entityId: shotId,
+        assetType: "generated_video",
+        asset: {
+          status: "pending",
+          progress: 0,
+        },
+        enqueue: (assetId) =>
+          enqueueVideoAudioTask(
+            projectId,
+            {
+              shotId,
+              videoAssetId,
+              soundEffectPrompt,
+            },
+            assetId,
+          ),
       });
       return reply.code(202).send(result);
     } catch (error) {

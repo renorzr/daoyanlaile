@@ -80,7 +80,10 @@ export async function registerImageRoutes(app: FastifyInstance) {
 
     try {
       const jobInput = await buildShotImageJobInput(request.query.projectId, input.shotId, input.shotImageType);
-      return reply.send({ prompt: buildImagePromptPreview(jobInput) });
+      return reply.send({
+        prompt: buildImagePromptPreview(jobInput),
+        referenceImages: jobInput.referenceImages ?? [],
+      });
     } catch (error) {
       return sendRouteError(reply, error);
     }

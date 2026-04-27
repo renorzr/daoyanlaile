@@ -144,14 +144,15 @@ export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
       styleGuide,
       shotText: [
         styleLine,
-        `环境参考图，名称：${name}。`,
+        `360度全景环境图，名称：${name}。`,
         `环境描述：${desc}`,
+        "生成单张 equirectangular 360 panorama，全景无缝衔接，覆盖完整水平视角。",
         "只表现环境本身，重点描述空间结构、地形、建筑、材质、光线、天气和氛围。",
-        "不要出现人物，不要出现道具主体，不要出现文字、标识或水印。",
+        "不要出现人物，不要出现道具主体，不要出现文字、标识、边框、分屏或水印。",
       ]
         .filter(Boolean)
         .join("\n"),
-      scene: desc,
+      scene: `360 panorama environment: ${desc}`,
       characters: [],
       props: [],
       referenceImages: [],

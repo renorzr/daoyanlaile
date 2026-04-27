@@ -1,5 +1,5 @@
-export default function PromptPreviewModal({ title, prompt, error, onClose }) {
-  if (!prompt && !error) {
+export default function PromptPreviewModal({ title, prompt, error, referenceImages = [], onClose }) {
+  if (!prompt && !error && referenceImages.length === 0) {
     return null;
   }
 
@@ -15,6 +15,28 @@ export default function PromptPreviewModal({ title, prompt, error, onClose }) {
         </button>
         <h3 className="mb-3 text-lg font-semibold">{title}</h3>
         {error ? <div className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</div> : null}
+        {referenceImages.length > 0 ? (
+          <div className="mb-4">
+            <div className="mb-2 text-sm font-medium">引用参考图</div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {referenceImages.map((image, index) => {
+                const roleLabel = image.role === "environment" ? "环境" : image.role === "character" ? "人物" : "道具";
+                return (
+                  <div key={`${image.imageUrl}-${index}`} className="overflow-hidden rounded border bg-white">
+                    <div className="aspect-video bg-gray-50">
+                      <img src={image.imageUrl} alt={image.name ?? roleLabel} className="h-full w-full object-contain" />
+                    </div>
+                    <div className="space-y-1 p-3 text-xs text-gray-600">
+                      <div className="font-medium text-gray-900">{image.name ?? `未命名${roleLabel}`}</div>
+                      <div>{roleLabel}</div>
+                      {image.desc ? <div className="line-clamp-2">{image.desc}</div> : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         {prompt ? <pre className="max-h-[70vh] overflow-auto rounded bg-gray-50 p-4 text-sm whitespace-pre-wrap">{prompt}</pre> : null}
       </div>
     </div>

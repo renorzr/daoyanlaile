@@ -1,4 +1,4 @@
-import type { Character, ImageJobInput, RoughScriptAnalysisResult, Scene, SceneDraft, ScriptAnalysisResult, ShotDraft, VideoJobInput, Prop } from "../types.js";
+import type { Character, ImageJobInput, RoughScriptAnalysisResult, Scene, SceneDraft, ScriptAnalysisResult, ShotDraft, VideoAudioJobInput, VideoJobInput, Prop } from "../types.js";
 
 export type ProviderTaskState = "queued" | "running" | "done" | "failed";
 
@@ -6,6 +6,7 @@ export type ProviderStatusResult = {
   status: ProviderTaskState;
   progress?: number;
   url?: string;
+  audioUrl?: string;
   storageKey?: string;
   error?: string;
   raw?: unknown;
@@ -41,5 +42,10 @@ export interface ImageProvider {
 
 export interface VideoProvider {
   submit(input: VideoJobInput): Promise<ProviderSubmitResult>;
+  getStatus(taskId: string): Promise<ProviderStatusResult>;
+}
+
+export interface VideoAudioProvider {
+  submit(input: VideoAudioJobInput & { videoUrl: string }): Promise<ProviderSubmitResult>;
   getStatus(taskId: string): Promise<ProviderStatusResult>;
 }

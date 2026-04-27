@@ -24,6 +24,7 @@ export function sanitizeProjectState(project: ProjectState): ProjectState {
     ...project,
     environments: (project.environments ?? []).map((environment) => ({
       ...environment,
+      panoramaImages: (environment.panoramaImages ?? []).map(stripAssetUrl),
       referenceImages: (environment.referenceImages ?? []).map(stripAssetUrl),
     })),
     characters: project.characters.map((character) => ({
@@ -48,6 +49,7 @@ export async function hydrateProjectState(project: ProjectState): Promise<Projec
     environments: await Promise.all(
       (project.environments ?? []).map(async (environment) => ({
         ...environment,
+        panoramaImages: await Promise.all((environment.panoramaImages ?? []).map(hydrateAssetUrl)),
         referenceImages: await Promise.all((environment.referenceImages ?? []).map(hydrateAssetUrl)),
       })),
     ),
@@ -78,6 +80,10 @@ export async function hydrateTask(task: Task): Promise<Task> {
 
   if (typeof output.storageKey === "string") {
     output.url = await signAssetUrl(output.storageKey);
+  }
+
+  if (typeof output.audioStorageKey === "string") {
+    output.audioUrl = await signAssetUrl(output.audioStorageKey);
   }
 
   return {

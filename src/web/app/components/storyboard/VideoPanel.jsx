@@ -4,6 +4,7 @@ import { useStoryboardStore } from "../../../store/storyboardStore.js";
 import { isGenerating } from "../../lib/projectView.js";
 import AssetCard from "../AssetCard.jsx";
 import EmptyState from "../EmptyState.jsx";
+import VideoAudioModal from "./VideoAudioModal.jsx";
 import VideoGenerationPreviewModal from "../VideoGenerationPreviewModal.jsx";
 
 export default function VideoPanel({ shot, scene, environment, characters, props, onPreviewImage }) {
@@ -12,11 +13,13 @@ export default function VideoPanel({ shot, scene, environment, characters, props
   const refreshTask = useStoryboardStore((state) => state.refreshVideoTask);
   const remove = useStoryboardStore((state) => state.removeVideoAsset);
   const select = useStoryboardStore((state) => state.selectVideoAsset);
+  const generateVideoAudio = useStoryboardStore((state) => state.generateVideoAudio);
   const updateVideoOptions = useStoryboardStore((state) => state.updateVideoOptions);
   const commitVideoOptions = useStoryboardStore((state) => state.commitVideoOptions);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewState, setPreviewState] = useState({ data: null, error: "" });
+  const [audioTargetAsset, setAudioTargetAsset] = useState(null);
   const menuRef = useRef(null);
   const [videoPromptDraft, setVideoPromptDraft] = useState(shot.videoPrompt ?? "");
   const videoImageMode = shot.videoImageMode ?? "reference";
@@ -238,6 +241,13 @@ export default function VideoPanel({ shot, scene, environment, characters, props
             onSelect={() => asset.status === "done" && select(shot.id, asset.id)}
             onRefreshTask={() => refreshTask(shot.id, asset.id)}
             onDelete={() => remove(shot.id, asset.id)}
+            menuActions={[
+              {
+                label: "音效",
+                disabled: asset.status !== "done",
+                onClick: () => setAudioTargetAsset(asset),
+              },
+            ]}
           />
         ))}
 
@@ -247,6 +257,12 @@ export default function VideoPanel({ shot, scene, environment, characters, props
         data={previewState.data}
         error={previewState.error}
         onClose={() => setPreviewState({ data: null, error: "" })}
+      />
+      <VideoAudioModal
+        open={Boolean(audioTargetAsset)}
+        asset={audioTargetAsset}
+        onClose={() => setAudioTargetAsset(null)}
+        onSubmit={(soundEffectPrompt) => generateVideoAudio(shot.id, audioTargetAsset.id, soundEffectPrompt)}
       />
     </section>
   );

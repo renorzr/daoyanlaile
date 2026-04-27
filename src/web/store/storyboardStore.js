@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   analyzeScript,
+  createEnvironmentBackgroundImage,
   createProject as requestCreateProject,
   createShot as requestCreateShot,
   deleteAsset as requestDeleteAsset,
@@ -9,6 +10,7 @@ import {
   generateImage,
   generateReferenceImage,
   generateSceneShots as requestSceneShots,
+  generateVideoAudio,
   generateVideo,
   getProject,
   getProjects,
@@ -19,6 +21,7 @@ import {
   previewReferencePrompt,
   previewVideoPrompt as requestVideoPromptPreview,
   getTask as requestTask,
+  selectEnvironmentPanorama as requestSelectEnvironmentPanorama,
   selectEnvironmentReference as requestSelectEnvironmentReference,
   selectCharacterReference as requestSelectCharacterReference,
   selectPropReference as requestSelectPropReference,
@@ -68,6 +71,15 @@ function patchEntityReferenceAssetLocal(set, entityType, entityId, assetId, patc
   }));
 }
 
+function patchEnvironmentPanoramaAssetLocal(set, entityId, assetId, patch) {
+  set((state) => ({
+    environments: updateEntity(state.environments, entityId, (entity) => ({
+      ...entity,
+      panoramaImages: patchAsset(entity.panoramaImages ?? [], assetId, patch),
+    })),
+  }));
+}
+
 function patchShotImageAssetLocal(set, shotId, assetId, patch) {
   set((state) => ({
     shots: updateShot(state.shots, shotId, (shot) => ({
@@ -92,6 +104,16 @@ function addEntityReferenceAssetLocal(set, entityType, entityId, asset) {
       ...entity,
       referenceImages: [...(entity.referenceImages ?? []), asset],
       selectedReferenceImageId: entity.selectedReferenceImageId ?? asset.id,
+    })),
+  }));
+}
+
+function addEnvironmentPanoramaAssetLocal(set, entityId, asset) {
+  set((state) => ({
+    environments: updateEntity(state.environments, entityId, (entity) => ({
+      ...entity,
+      panoramaImages: [...(entity.panoramaImages ?? []), asset],
+      selectedPanoramaImageId: entity.selectedPanoramaImageId ?? asset.id,
     })),
   }));
 }
@@ -559,6 +581,24 @@ export const useStoryboardStore = create((set, get) => ({
     void requestFn(projectId, entityId, assetId).then((project) => replaceWithServerProject(set, project));
   },
 
+  selectEnvironmentPanoramaAsset: (environmentId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      return;
+    }
+    void requestSelectEnvironmentPanorama(projectId, environmentId, assetId).then((project) => replaceWithServerProject(set, project));
+  },
+
+  createEnvironmentBackgroundImage: async (environmentId, imageBase64) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await createEnvironmentBackgroundImage(projectId, environmentId, { imageBase64 });
+    replaceWithServerProject(set, project);
+  },
+
   generateEntityReferenceImage: async (entityType, entityId) => {
     const state = get();
     const projectId = state.currentProjectId;
@@ -610,8 +650,14 @@ export const useStoryboardStore = create((set, get) => ({
                 })
             : [],
         }),
-      addLocalAsset: (asset) => addEntityReferenceAssetLocal(set, entityType, entityId, asset),
-      patchLocalAsset: (assetId, patch) => patchEntityReferenceAssetLocal(set, entityType, entityId, assetId, patch),
+      addLocalAsset: (asset) =>
+        entityType === "environment"
+          ? addEnvironmentPanoramaAssetLocal(set, entityId, asset)
+          : addEntityReferenceAssetLocal(set, entityType, entityId, asset),
+      patchLocalAsset: (assetId, patch) =>
+        entityType === "environment"
+          ? patchEnvironmentPanoramaAssetLocal(set, entityId, assetId, patch)
+          : patchEntityReferenceAssetLocal(set, entityType, entityId, assetId, patch),
     });
   },
 
@@ -884,6 +930,27 @@ export const useStoryboardStore = create((set, get) => ({
     });
   },
 
+  generateVideoAudio: async (shotId, videoAssetId, soundEffectPrompt = "") => {
+    const state = get();
+    const projectId = state.currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const shot = state.shots.find((item) => item.id === shotId);
+    const videoAsset = shot?.videos.find((item) => item.id === videoAssetId);
+    if (!shot || !videoAsset) {
+      throw new Error("视频候选不存在");
+    }
+
+    await runGeneratedAssetTask({
+      projectId,
+      requestTask: () => generateVideoAudio(projectId, { shotId, videoAssetId, soundEffectPrompt }),
+      addLocalAsset: (asset) => addShotVideoAssetLocal(set, shotId, asset),
+      patchLocalAsset: (assetId, patch) => patchShotVideoAssetLocal(set, shotId, assetId, patch),
+    });
+  },
+
   previewImagePrompt: async (shotId, shotImageType) => {
     const projectId = get().currentProjectId;
 
@@ -910,6 +977,10 @@ function normalizeProject(project) {
     id: Number(environment.id ?? index + 1),
     name: environment.name ?? `环境${index + 1}`,
     desc: environment.desc ?? "",
+    panoramaImages: (environment.panoramaImages ?? []).map((asset) => ({ ...asset })) ?? [],
+    selectedPanoramaImageId:
+      environment.selectedPanoramaImageId ??
+      (environment.panoramaImages ?? []).filter((asset) => asset.status === "done" && asset.url)[0]?.id,
     referenceImages: (environment.referenceImages ?? []).map((asset) => ({ ...asset })) ?? [],
     selectedReferenceImageId:
       environment.selectedReferenceImageId ??
@@ -968,7 +1039,7 @@ function normalizeProject(project) {
       sceneId: Number(shot.sceneId ?? scenes[0]?.id ?? 1),
       characterIds: Array.isArray(shot.characterIds) ? shot.characterIds.map((value) => Number(value)) : [],
       propIds: Array.isArray(shot.propIds) ? shot.propIds.map((value) => Number(value)) : [],
-      environmentImageIds: Array.isArray(shot.environmentImageIds) ? shot.environmentImageIds.map(String) : [],
+      environmentImageIds: Array.isArray(shot.environmentImageIds) ? shot.environmentImageIds.map(String).slice(0, 1) : [],
       images,
       videos: shot.videos ?? [],
       selectedReferenceImageId:

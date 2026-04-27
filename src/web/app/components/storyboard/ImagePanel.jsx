@@ -21,20 +21,20 @@ export default function ImagePanel({ shot, scene, characters, props, onPreviewIm
   const firstFrameImages = shot.images.filter((asset) => asset.shotImageType === "first_frame");
   const lastFrameImages = shot.images.filter((asset) => asset.shotImageType === "last_frame");
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-  const [previewState, setPreviewState] = useState({ prompt: "", error: "" });
+  const [previewState, setPreviewState] = useState({ prompt: "", error: "", referenceImages: [] });
   const [activePreviewType, setActivePreviewType] = useState("reference");
   const isReferenceMode = (shot.videoImageMode ?? "reference") === "reference";
 
   async function handlePreviewPrompt(shotImageType) {
     setIsLoadingPreview(true);
-    setPreviewState({ prompt: "", error: "" });
+    setPreviewState({ prompt: "", error: "", referenceImages: [] });
     setActivePreviewType(shotImageType);
 
     try {
       const result = await previewPrompt(shot.id, shotImageType);
-      setPreviewState({ prompt: result.prompt ?? "", error: "" });
+      setPreviewState({ prompt: result.prompt ?? "", error: "", referenceImages: result.referenceImages ?? [] });
     } catch (error) {
-      setPreviewState({ prompt: "", error: error instanceof Error ? error.message : "提示词预览失败" });
+      setPreviewState({ prompt: "", error: error instanceof Error ? error.message : "提示词预览失败", referenceImages: [] });
     } finally {
       setIsLoadingPreview(false);
     }
@@ -204,7 +204,8 @@ export default function ImagePanel({ shot, scene, characters, props, onPreviewIm
         title={`${activePreviewType === "reference" ? "参考图" : activePreviewType === "first_frame" ? "首帧" : "尾帧"}提示词预览`}
         prompt={previewState.prompt}
         error={previewState.error}
-        onClose={() => setPreviewState({ prompt: "", error: "" })}
+        referenceImages={previewState.referenceImages}
+        onClose={() => setPreviewState({ prompt: "", error: "", referenceImages: [] })}
       />
     </section>
   );

@@ -15,7 +15,7 @@ import { registerVideoRoutes } from "./routes/video.js";
 import { env } from "./config/env.js";
 
 export async function buildServer() {
-  const app = Fastify({ logger: true });
+  const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
 
   await app.register(cors, {
     origin: true,

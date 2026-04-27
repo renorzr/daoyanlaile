@@ -3,7 +3,7 @@ import type { ImageJobInput } from "../types.js";
 export function buildImagePrompt(input: ImageJobInput) {
   return [
     input.styleGuide ? `整体风格：${input.styleGuide}` : "",
-    `场景环境：${input.scene}`,
+    input.scene ? `场景环境：${input.scene}` : "",
     input.shotText,
     ...input.characters.map((value) => `人物：${value}`),
     ...input.props.map((value) => `道具：${value}`),
