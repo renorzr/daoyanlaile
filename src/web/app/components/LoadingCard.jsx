@@ -1,14 +1,36 @@
+import { useEffect, useState } from "react";
+
 import { useTaskProgressStore } from "../../store/taskProgressStore.js";
+
+const VIDEO_ESTIMATE_MS = 3 * 60 * 1000;
 
 export default function LoadingCard({ asset, mediaType }) {
   const taskProgress = useTaskProgressStore((state) => (asset.taskId ? state.tasks[asset.taskId] : undefined));
+  const [now, setNow] = useState(Date.now());
   const effectiveStatus = taskProgress?.status ?? asset.status;
-  const effectiveProgress = typeof taskProgress?.progress === "number" ? taskProgress.progress : asset.progress ?? 0;
+  const rawProgress = typeof taskProgress?.progress === "number" ? taskProgress.progress : asset.progress ?? 0;
   const statusMessage = taskProgress?.message;
   const errorMessage = taskProgress?.error;
   const isFailed = effectiveStatus === "failed";
   const isAudioVideo = mediaType === "video" && asset.hasAudio;
   const mediaLabel = mediaType === "image" ? "图片" : isAudioVideo ? "音效" : "视频";
+  const isEstimatedVideo = mediaType === "video" && !asset.hasAudio && (effectiveStatus === "pending" || effectiveStatus === "running") && typeof taskProgress?.startedAt === "number";
+  const estimatedProgress = isEstimatedVideo
+    ? Math.min(0.99, ((now - taskProgress.startedAt) / VIDEO_ESTIMATE_MS) * 0.99)
+    : 0;
+  const effectiveProgress = Math.max(rawProgress, estimatedProgress);
+
+  useEffect(() => {
+    if (!isEstimatedVideo) {
+      return undefined;
+    }
+
+    const intervalId = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [isEstimatedVideo]);
 
   return (
     <div
@@ -29,6 +51,7 @@ export default function LoadingCard({ asset, mediaType }) {
         />
       </div>
       <div className="text-xs text-gray-500">进度 {Math.round(effectiveProgress * 100)}%</div>
+      {isEstimatedVideo ? <div className="text-xs text-gray-500">预计约 3 分钟完成</div> : null}
       {!isFailed && statusMessage ? <div className="line-clamp-2 text-xs text-gray-500">{statusMessage}</div> : null}
       {isFailed && errorMessage ? <div className="line-clamp-2 text-xs text-red-600">{errorMessage}</div> : null}
     </div>

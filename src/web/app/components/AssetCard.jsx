@@ -15,8 +15,9 @@ export default function AssetCard({
   menuActions = [],
   extraBadges = [],
   deletable = true,
+  selectable = true,
 }) {
-  const selectable = asset.status === "done";
+  const canSelect = selectable && asset.status === "done";
   const refreshable = mediaType === "video" && Boolean(asset.taskId) && (asset.status === "running" || asset.status === "failed");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isRefreshingTask, setIsRefreshingTask] = useState(false);
@@ -91,7 +92,7 @@ export default function AssetCard({
           </button>
           {isMenuOpen ? (
             <div className="absolute right-0 top-8 z-10 min-w-28 rounded border bg-white py-1 text-sm shadow-lg">
-              {selectable ? (
+              {canSelect ? (
                 <button
                   type="button"
                   className="block w-full px-3 py-2 text-left hover:bg-gray-100 disabled:text-gray-400"

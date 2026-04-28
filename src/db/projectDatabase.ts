@@ -50,6 +50,7 @@ function initializeProjectDb(db: Database.Database) {
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL DEFAULT '',
       desc TEXT NOT NULL DEFAULT '',
+      panorama_prompt_description TEXT NOT NULL DEFAULT '',
       selected_panorama_asset_id TEXT,
       selected_reference_asset_id TEXT,
       created_at INTEGER NOT NULL,
@@ -167,6 +168,10 @@ function initializeProjectDb(db: Database.Database) {
 
   if (!hasColumn(db, "environments", "selected_panorama_asset_id")) {
     db.exec("ALTER TABLE environments ADD COLUMN selected_panorama_asset_id TEXT");
+  }
+
+  if (!hasColumn(db, "environments", "panorama_prompt_description")) {
+    db.exec("ALTER TABLE environments ADD COLUMN panorama_prompt_description TEXT NOT NULL DEFAULT ''");
   }
 
   db.prepare(

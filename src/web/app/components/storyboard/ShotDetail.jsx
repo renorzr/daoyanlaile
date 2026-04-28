@@ -7,7 +7,7 @@ import ImagePanel from "./ImagePanel.jsx";
 import SceneSelector from "./SceneSelector.jsx";
 import VideoPanel from "./VideoPanel.jsx";
 
-export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }) {
+export default function ShotDetail({ shot, allShots, sceneShots, onPreviewImage, onDeleteShot }) {
   const scenes = useStoryboardStore((state) => state.scenes);
   const environments = useStoryboardStore((state) => state.environments);
   const characters = useStoryboardStore((state) => state.characters);
@@ -17,7 +17,7 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
   const updateShotCharacters = useStoryboardStore((state) => state.updateShotCharacters);
   const updateShotProps = useStoryboardStore((state) => state.updateShotProps);
   const updateShotEnvironmentImages = useStoryboardStore((state) => state.updateShotEnvironmentImages);
-  const shotIndex = shots.findIndex((item) => item.id === shot.id);
+  const shotIndex = sceneShots.findIndex((item) => item.id === shot.id);
 
   const scene = scenes.find((item) => item.id === shot.sceneId);
   const sceneCharacters = characters.filter((item) => scene?.characterIds?.includes(item.id));
@@ -183,8 +183,8 @@ export default function ShotDetail({ shot, shots, onPreviewImage, onDeleteShot }
         </div>
       </section>
 
-      <ImagePanel shot={shot} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
-      <VideoPanel shot={shot} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
+      <ImagePanel shot={shot} shots={allShots} scenes={scenes} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
+      <VideoPanel shot={shot} shots={allShots} scenes={scenes} scene={scene} environment={environment} characters={relatedCharacters} props={relatedProps} onPreviewImage={onPreviewImage} />
     </div>
   );
 }

@@ -8,6 +8,13 @@ import { getProjectState } from "../store/projectStore.js";
 
 type GenerateVideoBody = {
   shotId?: number;
+  videoPrompt?: string;
+  firstFrameAssetId?: string;
+  lastFrameAssetId?: string;
+  videoMode?: "std" | "pro";
+  videoDuration?: string;
+  videoAspectRatio?: "16:9" | "9:16" | "1:1";
+  videoSound?: "on" | "off";
 };
 
 type GenerateVideoAudioBody = {
@@ -23,6 +30,13 @@ type VideoQuery = {
 export async function registerVideoRoutes(app: FastifyInstance) {
   function normalizePreviewInput(body: GenerateVideoBody = {}) {
     const shotId = Number(body.shotId);
+    const videoPrompt = typeof body.videoPrompt === "string" ? body.videoPrompt : undefined;
+    const firstFrameAssetId = typeof body.firstFrameAssetId === "string" ? body.firstFrameAssetId : undefined;
+    const lastFrameAssetId = typeof body.lastFrameAssetId === "string" ? body.lastFrameAssetId : undefined;
+    const videoMode = body.videoMode === "std" || body.videoMode === "pro" ? body.videoMode : undefined;
+    const videoDuration = typeof body.videoDuration === "string" ? body.videoDuration : undefined;
+    const videoAspectRatio = body.videoAspectRatio === "16:9" || body.videoAspectRatio === "9:16" || body.videoAspectRatio === "1:1" ? body.videoAspectRatio : undefined;
+    const videoSound = body.videoSound === "on" || body.videoSound === "off" ? body.videoSound : undefined;
 
     if (!Number.isFinite(shotId)) {
       return undefined;
@@ -30,6 +44,13 @@ export async function registerVideoRoutes(app: FastifyInstance) {
 
     return {
       shotId,
+      videoPrompt,
+      firstFrameAssetId,
+      lastFrameAssetId,
+      videoMode,
+      videoDuration,
+      videoAspectRatio,
+      videoSound,
     };
   }
 
@@ -53,14 +74,21 @@ export async function registerVideoRoutes(app: FastifyInstance) {
     }
 
     try {
-      const jobInput = await buildShotVideoJobInput(projectId, input.shotId);
+      const jobInput = await buildShotVideoJobInput(projectId, input.shotId, {
+        videoPrompt: input.videoPrompt,
+        firstFrameAssetId: input.firstFrameAssetId,
+        lastFrameAssetId: input.lastFrameAssetId,
+        videoMode: input.videoMode,
+        videoDuration: input.videoDuration,
+        videoAspectRatio: input.videoAspectRatio,
+        videoSound: input.videoSound,
+      });
       const result = await createPendingGenerationTask({
         projectId,
         entityType: "shot",
         entityId: input.shotId,
         assetType: "generated_video",
         asset: {
-          hasAudio: true,
           status: "pending",
           progress: 0,
         },
@@ -108,6 +136,7 @@ export async function registerVideoRoutes(app: FastifyInstance) {
         entityId: shotId,
         assetType: "generated_video",
         asset: {
+          hasAudio: true,
           status: "pending",
           progress: 0,
         },
@@ -139,7 +168,15 @@ export async function registerVideoRoutes(app: FastifyInstance) {
     }
 
     try {
-      const jobInput = await buildShotVideoJobInput(request.query.projectId, input.shotId);
+      const jobInput = await buildShotVideoJobInput(request.query.projectId, input.shotId, {
+        videoPrompt: input.videoPrompt,
+        firstFrameAssetId: input.firstFrameAssetId,
+        lastFrameAssetId: input.lastFrameAssetId,
+        videoMode: input.videoMode,
+        videoDuration: input.videoDuration,
+        videoAspectRatio: input.videoAspectRatio,
+        videoSound: input.videoSound,
+      });
       const referenceImages = (jobInput.imageList ?? []).filter((item) => item.role === "reference");
       const firstFrame = (jobInput.imageList ?? []).find((item) => item.role === "first_frame");
       const lastFrame = (jobInput.imageList ?? []).find((item) => item.role === "end_frame");

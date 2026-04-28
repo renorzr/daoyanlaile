@@ -59,6 +59,7 @@ export type Environment = {
   id: number;
   name: string;
   desc: string;
+  lastPanoramaDescription?: string;
   panoramaImages?: Asset[];
   selectedPanoramaImageId?: string;
   referenceImages?: Asset[];
@@ -171,7 +172,7 @@ export type ImageJobInput = {
     imageUrl: string;
     storageKey?: string;
     mimeType?: string;
-    role: "environment" | "character" | "prop";
+    role: "environment" | "character" | "prop" | "shot";
     name?: string;
     desc?: string;
   }>;

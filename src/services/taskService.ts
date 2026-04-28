@@ -37,6 +37,10 @@ export async function enqueueImageTask(projectId: string, input: ImageJobInput, 
   return taskId;
 }
 
+export async function retryImageTask(projectId: string, input: ImageJobInput, assetId: string) {
+  return enqueueImageTask(projectId, input, assetId);
+}
+
 export async function enqueueVideoTask(projectId: string, input: VideoJobInput, assetId?: string) {
   const taskId = createId();
   createTask({ id: taskId, projectId, type: "video", input, assetId });

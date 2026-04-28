@@ -4,12 +4,9 @@ import { previewReferencePrompt } from "../../../lib/taskApi.js";
 import { useStoryboardStore } from "../../../store/storyboardStore.js";
 import AssetCard from "../AssetCard.jsx";
 import EmptyState from "../EmptyState.jsx";
+import EnvironmentPanoramaGenerateModal from "./EnvironmentPanoramaGenerateModal.jsx";
 import PanoramaCameraModal from "../panorama/PanoramaCameraModal.jsx";
 import PromptPreviewModal from "../PromptPreviewModal.jsx";
-
-function getEnvironmentGenerationIssue(entity) {
-  return entity.desc?.trim() ? "" : "生成全景环境图前，请先填写环境描述。";
-}
 
 function getCharacterLinkedProps(entity, props) {
   const selectedPropIds = entity.propIds ?? [];
@@ -22,6 +19,10 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const selectEntityReferenceAsset = useStoryboardStore((state) => state.selectEntityReferenceAsset);
   const selectEnvironmentPanoramaAsset = useStoryboardStore((state) => state.selectEnvironmentPanoramaAsset);
   const createEnvironmentBackgroundImage = useStoryboardStore((state) => state.createEnvironmentBackgroundImage);
+  const previewEnvironmentPanoramaPrompt = useStoryboardStore((state) => state.previewEnvironmentPanoramaPrompt);
+  const generateEnvironmentPanorama = useStoryboardStore((state) => state.generateEnvironmentPanorama);
+  const getEnvironmentPanoramaRegenerateConfig = useStoryboardStore((state) => state.getEnvironmentPanoramaRegenerateConfig);
+  const retryEnvironmentPanorama = useStoryboardStore((state) => state.retryEnvironmentPanorama);
   const updateEntityField = useStoryboardStore((state) => state.updateEntityField);
   const commitEntityField = useStoryboardStore((state) => state.commitEntityField);
   const environments = useStoryboardStore((state) => state.environments);
@@ -32,7 +33,7 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   );
   const selectedCharacterIds = entity.characterIds ?? [];
   const selectedPropIds = entity.propIds ?? [];
-  const sceneGenerationIssue = entityType === "environment" ? getEnvironmentGenerationIssue(entity) : "";
+  const sceneGenerationIssue = "";
   const generateDisabled = entityType === "scene" ? true : generating || Boolean(sceneGenerationIssue);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
@@ -40,6 +41,8 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
   const [nameDraft, setNameDraft] = useState(entity.name ?? "");
   const [descDraft, setDescDraft] = useState(entity.desc ?? "");
   const [cameraAsset, setCameraAsset] = useState(null);
+  const [panoramaModalOpen, setPanoramaModalOpen] = useState(false);
+  const [panoramaModalSeed, setPanoramaModalSeed] = useState({ description: "", referenceAssetIds: [] });
   const actionMenuRef = useRef(null);
 
   useEffect(() => {
@@ -199,14 +202,17 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
         <div className="space-y-4">
           <div>
             <div className="mb-2 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-medium">全景图</div>
-                <div className="text-xs text-gray-500">生成 360 全景环境图，点击图片进入相机拍摄背景图。</div>
-              </div>
+                <div>
+                  <div className="text-sm font-medium">全景图</div>
+                  <div className="text-xs text-gray-500">生成 360 全景环境图时使用弹窗里的生成描述。卡片描述只作为设定参考，点击图片进入相机拍摄背景图。</div>
+                </div>
               <button
                 type="button"
                 className="rounded bg-black px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:bg-gray-300"
-                onClick={() => generateEntityReferenceImage(entityType, entity.id)}
+                onClick={() => {
+                  setPanoramaModalSeed({ description: entity.lastPanoramaDescription ?? "", referenceAssetIds: [] });
+                  setPanoramaModalOpen(true);
+                }}
                 disabled={generateDisabled}
                 title={sceneGenerationIssue || undefined}
               >
@@ -224,6 +230,43 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
                   onSelect={() => asset.status === "done" && selectEnvironmentPanoramaAsset(entity.id, asset.id)}
                   onDelete={() => removeEntityReferenceAsset(entityType, entity.id, asset.id)}
                   onPreview={() => asset.url && setCameraAsset(asset)}
+                  menuActions={[
+                    ...(asset.status === "done"
+                      ? [
+                          {
+                            label: "重新生成",
+                            disabled: !asset.taskId,
+                            onClick: async () => {
+                              try {
+                                const config = await getEnvironmentPanoramaRegenerateConfig(entity.id, asset.id);
+                                setPanoramaModalSeed({
+                                  description: config.description ?? "",
+                                  referenceAssetIds: config.referenceAssetIds ?? [],
+                                });
+                                setPanoramaModalOpen(true);
+                              } catch (error) {
+                                window.alert(error instanceof Error ? error.message : "找不到这张全景图的原始生成参数");
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                    ...(asset.status === "failed"
+                      ? [
+                          {
+                            label: "重试生成",
+                            disabled: !asset.taskId,
+                            onClick: async () => {
+                              try {
+                                await retryEnvironmentPanorama(entity.id, asset.id);
+                              } catch (error) {
+                                window.alert(error instanceof Error ? error.message : "重试生成失败");
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
                 />
               ))}
               {(entity.panoramaImages ?? []).length === 0 ? <EmptyState label="暂无全景图，先生成一张。" /> : null}
@@ -375,6 +418,19 @@ export default function EntitySetupCard({ entityType, entity, onPreviewImage }) 
           await createEnvironmentBackgroundImage(entity.id, imageBase64);
         }}
       />
+      {entityType === "environment" ? (
+        <EnvironmentPanoramaGenerateModal
+          open={panoramaModalOpen}
+          environment={entity}
+          environments={environments}
+          initialDescription={panoramaModalSeed.description}
+          initialReferenceAssetIds={panoramaModalSeed.referenceAssetIds}
+          onClose={() => setPanoramaModalOpen(false)}
+          onPreviewImage={onPreviewImage}
+          onPreviewPrompt={(desc, referenceAssetIds) => previewEnvironmentPanoramaPrompt(entity.id, desc, referenceAssetIds)}
+          onGenerate={(desc, referenceAssetIds) => generateEnvironmentPanorama(entity.id, desc, referenceAssetIds)}
+        />
+      ) : null}
     </div>
   );
 }

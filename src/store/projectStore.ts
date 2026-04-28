@@ -246,12 +246,13 @@ function aggregateProjectState(projectId: string): ProjectState {
 
   const environments = (
     db
-      .prepare("SELECT id, name, desc, selected_panorama_asset_id as selectedPanoramaAssetId, selected_reference_asset_id as selectedReferenceAssetId FROM environments ORDER BY id ASC")
-      .all() as Array<{ id: number; name: string; desc: string; selectedPanoramaAssetId?: string; selectedReferenceAssetId?: string }>
+      .prepare("SELECT id, name, desc, panorama_prompt_description as lastPanoramaDescription, selected_panorama_asset_id as selectedPanoramaAssetId, selected_reference_asset_id as selectedReferenceAssetId FROM environments ORDER BY id ASC")
+      .all() as Array<{ id: number; name: string; desc: string; lastPanoramaDescription?: string; selectedPanoramaAssetId?: string; selectedReferenceAssetId?: string }>
   ).map((row) => ({
     id: row.id,
     name: row.name,
     desc: row.desc,
+    lastPanoramaDescription: row.lastPanoramaDescription ?? "",
     panoramaImages: environmentPanoramaAssets.get(row.id) ?? [],
     selectedPanoramaImageId: row.selectedPanoramaAssetId ?? undefined,
     referenceImages: [...(environmentBackgroundAssets.get(row.id) ?? []), ...(environmentReferenceAssets.get(row.id) ?? [])],
@@ -417,8 +418,8 @@ function insertBaseEntities(
   mapRow: (row: any, index: number) => Record<string, unknown>,
 ) {
   const statement = db.prepare(
-    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, environment_id, " : tableName === "environments" ? "selected_panorama_asset_id, " : ""}selected_reference_asset_id, created_at, updated_at)
-     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, @environmentId, " : tableName === "environments" ? "@selectedPanoramaAssetId, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
+    `INSERT INTO ${tableName} (id, name, desc, ${tableName === "scenes" ? "environment_desc, environment_id, " : tableName === "environments" ? "panorama_prompt_description, selected_panorama_asset_id, " : ""}selected_reference_asset_id, created_at, updated_at)
+     VALUES (@id, @name, @desc, ${tableName === "scenes" ? "@environmentDesc, @environmentId, " : tableName === "environments" ? "@lastPanoramaDescription, @selectedPanoramaAssetId, " : ""}@selectedReferenceAssetId, @createdAt, @updatedAt)`,
   );
   rows.forEach((row, index) => statement.run(mapRow(row, index)));
 }
@@ -444,6 +445,10 @@ function refreshProjectCache(projectId: string) {
   const project = aggregateProjectState(projectId);
   projectCache.set(projectId, project);
   return project;
+}
+
+export function refreshProjectState(projectId: string) {
+  return refreshProjectCache(projectId);
 }
 
 function insertShotRelations(db: Database.Database, shotId: number, characterIds: number[], propIds: number[]) {
@@ -579,7 +584,7 @@ export function createProjectShot(projectId: string, sceneId: number) {
   return refreshProjectCache(projectId);
 }
 
-export function setProjectState(projectId: string, project: ProjectState) {
+function writeProjectSnapshotForImport(projectId: string, project: ProjectState) {
   const db = getProjectDb(projectId);
   const normalized = sanitizeProjectState(project);
   const transaction = db.transaction(() => {
@@ -608,6 +613,7 @@ export function setProjectState(projectId: string, project: ProjectState) {
       id: environment.id,
       name: environment.name ?? "",
       desc: environment.desc ?? "",
+      lastPanoramaDescription: environment.lastPanoramaDescription ?? "",
       selectedPanoramaAssetId: environment.selectedPanoramaImageId ?? null,
       selectedReferenceAssetId: environment.selectedReferenceImageId ?? null,
       createdAt: now(),
@@ -681,8 +687,8 @@ export function setProjectState(projectId: string, project: ProjectState) {
     insertRelations(db, "shot_props", "shot_id", "prop_id", new Map(normalized.shots.map((shot) => [shot.id, shot.propIds ?? []])));
 
     const insertAssetStmt = db.prepare(
-      `INSERT INTO assets (id, entity_type, entity_id, asset_type, storage_key, status, progress, task_id, created_at, updated_at)
-       VALUES (@id, @entityType, @entityId, @assetType, @storageKey, @status, @progress, @taskId, @createdAt, @updatedAt)`,
+      `INSERT INTO assets (id, entity_type, entity_id, asset_type, storage_key, status, progress, has_audio, task_id, created_at, updated_at)
+       VALUES (@id, @entityType, @entityId, @assetType, @storageKey, @status, @progress, @hasAudio, @taskId, @createdAt, @updatedAt)`,
     );
     const writeAssets = (entityType: string, entityId: number, assetType: string, assets: any[]) => {
       assets.forEach((asset) => {
@@ -694,6 +700,7 @@ export function setProjectState(projectId: string, project: ProjectState) {
           storageKey: asset.storageKey ?? null,
           status: asset.status,
           progress: asset.progress ?? 0,
+          hasAudio: asset.hasAudio ? 1 : 0,
           taskId: asset.taskId ?? null,
           createdAt: now(),
           updatedAt: now(),
@@ -708,7 +715,7 @@ export function setProjectState(projectId: string, project: ProjectState) {
     normalized.props.forEach((prop) => writeAssets("prop", prop.id, "reference", prop.referenceImages ?? []));
     normalized.shots.forEach((shot) => {
       insertShotEnvironmentImages(db, shot.id, shot.environmentImageIds ?? []);
-      writeAssets("shot", shot.id, "shot_reference", (shot.images ?? []).filter((asset) => asset.shotImageType === "reference"));
+      writeAssets("shot", shot.id, "shot_reference", (shot.images ?? []).filter((asset) => !asset.shotImageType || asset.shotImageType === "reference"));
       writeAssets("shot", shot.id, "shot_first_frame", (shot.images ?? []).filter((asset) => asset.shotImageType === "first_frame"));
       writeAssets("shot", shot.id, "shot_last_frame", (shot.images ?? []).filter((asset) => asset.shotImageType === "last_frame"));
       writeAssets("shot", shot.id, "generated_video", shot.videos ?? []);
@@ -720,18 +727,23 @@ export function setProjectState(projectId: string, project: ProjectState) {
   return normalized;
 }
 
-export function setProjectEntities(projectId: string, scriptText: string, result: Pick<ScriptAnalysisResult, "characters" | "scenes" | "props">) {
+export function replaceProjectStateSnapshotForTests(projectId: string, project: ProjectState) {
+  return writeProjectSnapshotForImport(projectId, project);
+}
+
+export function replaceProjectEntitiesFromAnalysis(projectId: string, scriptText: string, result: Pick<ScriptAnalysisResult, "characters" | "scenes" | "props">) {
   const environments = result.scenes.map((scene) => ({
     id: Number(scene.id),
     name: `${scene.name ?? "场景"}环境`,
     desc: scene.environmentDesc ?? scene.desc ?? "",
+    lastPanoramaDescription: "",
     panoramaImages: [],
     selectedPanoramaImageId: undefined,
     referenceImages: [],
     selectedReferenceImageId: undefined,
   }));
   const currentProject = getProjectState(projectId);
-  return setProjectState(projectId, {
+  return writeProjectSnapshotForImport(projectId, {
     ...currentProject,
     scriptText,
     environments,
@@ -837,9 +849,9 @@ export function replaceSceneShots(projectId: string, sceneId: number, shots: Sho
   return refreshProjectCache(projectId);
 }
 
-export function setProjectFromAnalysis(projectId: string, scriptText: string, result: ScriptAnalysisResult) {
-  const baseProject = setProjectEntities(projectId, scriptText, result);
-  return setProjectState(projectId, {
+export function replaceProjectFromAnalysis(projectId: string, scriptText: string, result: ScriptAnalysisResult) {
+  const baseProject = replaceProjectEntitiesFromAnalysis(projectId, scriptText, result);
+  return writeProjectSnapshotForImport(projectId, {
     ...baseProject,
     shots: result.shots.map((shot, index) => ({
       id: Number(shot.id),
@@ -952,6 +964,317 @@ export function createProjectAsset(projectId: string, entityType: string, entity
   }
 
   return getProjectState(projectId);
+}
+
+export function deleteProjectAsset(projectId: string, assetId: string) {
+  const db = getProjectDb(projectId);
+  db.prepare("DELETE FROM assets WHERE id = ?").run(assetId);
+  db.prepare("DELETE FROM shot_environment_images WHERE asset_id = ?").run(assetId);
+
+  const cached = projectCache.get(projectId);
+  if (cached) {
+    const nextProject = sanitizeProjectState({
+      ...cached,
+      environments: (cached.environments ?? []).map((item) => ({
+        ...item,
+        panoramaImages: (item.panoramaImages ?? []).filter((asset) => asset.id !== assetId),
+        referenceImages: (item.referenceImages ?? []).filter((asset) => asset.id !== assetId),
+        selectedPanoramaImageId: item.selectedPanoramaImageId === assetId ? undefined : item.selectedPanoramaImageId,
+        selectedReferenceImageId: item.selectedReferenceImageId === assetId ? undefined : item.selectedReferenceImageId,
+      })),
+      characters: cached.characters.map((item) => ({
+        ...item,
+        referenceImages: (item.referenceImages ?? []).filter((asset) => asset.id !== assetId),
+        selectedReferenceImageId: item.selectedReferenceImageId === assetId ? undefined : item.selectedReferenceImageId,
+      })),
+      props: cached.props.map((item) => ({
+        ...item,
+        referenceImages: (item.referenceImages ?? []).filter((asset) => asset.id !== assetId),
+        selectedReferenceImageId: item.selectedReferenceImageId === assetId ? undefined : item.selectedReferenceImageId,
+      })),
+      shots: cached.shots.map((shot) => ({
+        ...shot,
+        images: (shot.images ?? []).filter((asset) => asset.id !== assetId),
+        videos: (shot.videos ?? []).filter((asset) => asset.id !== assetId),
+        environmentImageIds: (shot.environmentImageIds ?? []).filter((id) => id !== assetId),
+        selectedFirstFrameImageId: shot.selectedFirstFrameImageId === assetId ? undefined : shot.selectedFirstFrameImageId,
+        selectedLastFrameImageId: shot.selectedLastFrameImageId === assetId ? undefined : shot.selectedLastFrameImageId,
+        selectedVideoId: shot.selectedVideoId === assetId ? undefined : shot.selectedVideoId,
+      })),
+    });
+    projectCache.set(projectId, nextProject);
+  }
+
+  return refreshProjectCache(projectId);
+}
+
+function buildDynamicUpdate(tableName: string, idColumn: string, id: number, patch: Record<string, unknown>, columnMap: Record<string, string>) {
+  const entries = Object.entries(columnMap).filter(([key]) => Object.prototype.hasOwnProperty.call(patch, key));
+  if (entries.length === 0) {
+    return null;
+  }
+
+  const assignments = entries.map(([, column]) => `${column} = @${column}`);
+  const values: Record<string, unknown> = { id, updated_at: now() };
+  for (const [key, column] of entries) {
+    values[column] = patch[key];
+  }
+
+  const sql = `UPDATE ${tableName} SET ${assignments.join(", ")}, updated_at = @updated_at WHERE ${idColumn} = @id`;
+  return { sql, values };
+}
+
+export function updateProjectMetaFields(projectId: string, patch: { scriptText?: string; styleGuide?: string }) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("project_meta", "id", 1, patch, {
+    scriptText: "script_text",
+    styleGuide: "style_guide",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+export function updateSceneFields(projectId: string, sceneId: number, patch: { name?: string; desc?: string; environmentId?: number | null }) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("scenes", "id", sceneId, patch, {
+    name: "name",
+    desc: "desc",
+    environmentId: "environment_id",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+export function updateEnvironmentFields(projectId: string, environmentId: number, patch: { name?: string; desc?: string; lastPanoramaDescription?: string }) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("environments", "id", environmentId, patch, {
+    name: "name",
+    desc: "desc",
+    lastPanoramaDescription: "panorama_prompt_description",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+export function updateCharacterFields(projectId: string, characterId: number, patch: { name?: string; desc?: string }) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("characters", "id", characterId, patch, {
+    name: "name",
+    desc: "desc",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+export function updatePropFields(projectId: string, propId: number, patch: { name?: string; desc?: string }) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("props", "id", propId, patch, {
+    name: "name",
+    desc: "desc",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+export function updateShotFields(
+  projectId: string,
+  shotId: number,
+  patch: {
+    description?: string;
+    dialogue?: string;
+    camera?: string;
+    referenceFrameDescription?: string;
+    firstFrameDescription?: string;
+    lastFrameDescription?: string;
+    videoPrompt?: string;
+    videoMode?: string;
+    videoDuration?: string;
+    videoAspectRatio?: string;
+    videoSound?: string;
+  },
+) {
+  const db = getProjectDb(projectId);
+  const update = buildDynamicUpdate("shots", "id", shotId, patch, {
+    description: "description",
+    dialogue: "dialogue",
+    camera: "camera",
+    referenceFrameDescription: "reference_frame_description",
+    firstFrameDescription: "first_frame_description",
+    lastFrameDescription: "last_frame_description",
+    videoPrompt: "video_prompt",
+    videoMode: "video_mode",
+    videoDuration: "video_duration",
+    videoAspectRatio: "video_aspect_ratio",
+    videoSound: "video_sound",
+  });
+  if (update) {
+    db.prepare(update.sql).run(update.values);
+  }
+  return refreshProjectCache(projectId);
+}
+
+function replaceOrderedRelation(
+  projectId: string,
+  tableName: string,
+  ownerColumn: string,
+  relatedColumn: string,
+  ownerId: number,
+  values: Array<number | string>,
+) {
+  const db = getProjectDb(projectId);
+  const transaction = db.transaction(() => {
+    db.prepare(`DELETE FROM ${tableName} WHERE ${ownerColumn} = ?`).run(ownerId);
+    const insert = db.prepare(`INSERT INTO ${tableName} (${ownerColumn}, ${relatedColumn}, sort_order) VALUES (@ownerId, @relatedId, @sortOrder)`);
+    values.forEach((value, index) => {
+      insert.run({ ownerId, relatedId: value, sortOrder: index + 1 });
+    });
+  });
+  transaction();
+  return refreshProjectCache(projectId);
+}
+
+export function replaceSceneCharacters(projectId: string, sceneId: number, characterIds: number[]) {
+  return replaceOrderedRelation(projectId, "scene_characters", "scene_id", "character_id", sceneId, characterIds);
+}
+
+export function replaceSceneProps(projectId: string, sceneId: number, propIds: number[]) {
+  return replaceOrderedRelation(projectId, "scene_props", "scene_id", "prop_id", sceneId, propIds);
+}
+
+export function replaceCharacterProps(projectId: string, characterId: number, propIds: number[]) {
+  return replaceOrderedRelation(projectId, "character_props", "character_id", "prop_id", characterId, propIds);
+}
+
+export function replaceShotCharacters(projectId: string, shotId: number, characterIds: number[]) {
+  return replaceOrderedRelation(projectId, "shot_characters", "shot_id", "character_id", shotId, characterIds);
+}
+
+export function replaceShotProps(projectId: string, shotId: number, propIds: number[]) {
+  return replaceOrderedRelation(projectId, "shot_props", "shot_id", "prop_id", shotId, propIds);
+}
+
+export function replaceShotEnvironmentImages(projectId: string, shotId: number, assetIds: string[]) {
+  return replaceOrderedRelation(projectId, "shot_environment_images", "shot_id", "asset_id", shotId, assetIds);
+}
+
+export function moveShotImageAsset(projectId: string, sourceShotId: number, targetShotId: number, assetId: string) {
+  const db = getProjectDb(projectId);
+  const sourceShot = db.prepare("SELECT id FROM shots WHERE id = ?").get(sourceShotId) as { id: number } | undefined;
+  const targetShot = db.prepare("SELECT id FROM shots WHERE id = ?").get(targetShotId) as { id: number } | undefined;
+  if (!sourceShot || !targetShot) {
+    throw new Error("Shot not found");
+  }
+
+  const asset = db.prepare(
+    "SELECT id FROM assets WHERE id = ? AND entity_type = 'shot' AND entity_id = ? AND asset_type = 'shot_reference'",
+  ).get(assetId, sourceShotId) as { id: string } | undefined;
+  if (!asset) {
+    throw new Error("Shot image not found");
+  }
+
+  const transaction = db.transaction(() => {
+    db.prepare("UPDATE assets SET entity_id = ?, updated_at = ? WHERE id = ?").run(targetShotId, now(), assetId);
+    db.prepare(
+      `UPDATE shots
+       SET selected_first_frame_asset_id = CASE WHEN selected_first_frame_asset_id = @assetId THEN NULL ELSE selected_first_frame_asset_id END,
+           selected_last_frame_asset_id = CASE WHEN selected_last_frame_asset_id = @assetId THEN NULL ELSE selected_last_frame_asset_id END,
+           updated_at = @updatedAt
+       WHERE id = @shotId`,
+    ).run({ assetId, updatedAt: now(), shotId: sourceShotId });
+  });
+  transaction();
+
+  return refreshProjectCache(projectId);
+}
+
+export function selectEnvironmentPanoramaAsset(projectId: string, environmentId: number, assetId: string | null) {
+  const db = getProjectDb(projectId);
+  db.prepare("UPDATE environments SET selected_panorama_asset_id = ?, updated_at = ? WHERE id = ?").run(assetId, now(), environmentId);
+  return refreshProjectCache(projectId);
+}
+
+export function selectEnvironmentReferenceAsset(projectId: string, environmentId: number, assetId: string | null) {
+  const db = getProjectDb(projectId);
+  db.prepare("UPDATE environments SET selected_reference_asset_id = ?, updated_at = ? WHERE id = ?").run(assetId, now(), environmentId);
+  return refreshProjectCache(projectId);
+}
+
+export function selectCharacterReferenceAsset(projectId: string, characterId: number, assetId: string | null) {
+  const db = getProjectDb(projectId);
+  db.prepare("UPDATE characters SET selected_reference_asset_id = ?, updated_at = ? WHERE id = ?").run(assetId, now(), characterId);
+  return refreshProjectCache(projectId);
+}
+
+export function selectPropReferenceAsset(projectId: string, propId: number, assetId: string | null) {
+  const db = getProjectDb(projectId);
+  db.prepare("UPDATE props SET selected_reference_asset_id = ?, updated_at = ? WHERE id = ?").run(assetId, now(), propId);
+  return refreshProjectCache(projectId);
+}
+
+export function selectShotFrameAsset(projectId: string, shotId: number, frameType: "first" | "last", assetId: string | null) {
+  const db = getProjectDb(projectId);
+  const column = frameType === "first" ? "selected_first_frame_asset_id" : "selected_last_frame_asset_id";
+  db.prepare(`UPDATE shots SET ${column} = ?, updated_at = ? WHERE id = ?`).run(assetId, now(), shotId);
+  return refreshProjectCache(projectId);
+}
+
+export function selectShotVideoAsset(projectId: string, shotId: number, assetId: string | null) {
+  const db = getProjectDb(projectId);
+  db.prepare("UPDATE shots SET selected_video_asset_id = ?, updated_at = ? WHERE id = ?").run(assetId, now(), shotId);
+  return refreshProjectCache(projectId);
+}
+
+export function deleteShotById(projectId: string, shotId: number) {
+  const db = getProjectDb(projectId);
+  const shot = db.prepare("SELECT scene_id as sceneId, sort_order as sortOrder FROM shots WHERE id = ?").get(shotId) as { sceneId: number; sortOrder: number } | undefined;
+  if (!shot) {
+    throw new Error("Shot not found");
+  }
+
+  const transaction = db.transaction(() => {
+    db.prepare("DELETE FROM assets WHERE entity_type = 'shot' AND entity_id = ?").run(shotId);
+    db.prepare("DELETE FROM shot_characters WHERE shot_id = ?").run(shotId);
+    db.prepare("DELETE FROM shot_props WHERE shot_id = ?").run(shotId);
+    db.prepare("DELETE FROM shot_environment_images WHERE shot_id = ?").run(shotId);
+    db.prepare("DELETE FROM shots WHERE id = ?").run(shotId);
+    db.prepare("UPDATE shots SET sort_order = sort_order - 1, updated_at = ? WHERE scene_id = ? AND sort_order > ?").run(now(), shot.sceneId, shot.sortOrder);
+  });
+  transaction();
+  return refreshProjectCache(projectId);
+}
+
+export function moveShotOrder(projectId: string, shotId: number, direction: "up" | "down") {
+  const db = getProjectDb(projectId);
+  const target = db.prepare("SELECT id, scene_id as sceneId, sort_order as sortOrder FROM shots WHERE id = ?").get(shotId) as
+    | { id: number; sceneId: number; sortOrder: number }
+    | undefined;
+  if (!target) {
+    throw new Error("Shot not found");
+  }
+
+  const other = db.prepare(
+    `SELECT id, sort_order as sortOrder FROM shots WHERE scene_id = ? AND sort_order ${direction === "up" ? "<" : ">"} ? ORDER BY sort_order ${direction === "up" ? "DESC" : "ASC"} LIMIT 1`,
+  ).get(target.sceneId, target.sortOrder) as { id: number; sortOrder: number } | undefined;
+  if (!other) {
+    return refreshProjectCache(projectId);
+  }
+
+  const transaction = db.transaction(() => {
+    db.prepare("UPDATE shots SET sort_order = ?, updated_at = ? WHERE id = ?").run(other.sortOrder, now(), target.id);
+    db.prepare("UPDATE shots SET sort_order = ?, updated_at = ? WHERE id = ?").run(target.sortOrder, now(), other.id);
+  });
+  transaction();
+  return refreshProjectCache(projectId);
 }
 
 export function selectEntityReferenceAssetIfUnset(projectId: string, assetId: string) {

@@ -55,6 +55,33 @@ export function previewImagePrompt(projectId, payload) {
   });
 }
 
+export function getShotImageRegenerateConfig(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/images/${assetId}/regenerate-config`, projectId));
+}
+
+export function retryShotImage(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/images/${assetId}/retry-generate`, projectId), {
+    method: "POST",
+  });
+}
+
+export function moveShotImage(projectId, shotId, assetId, payload) {
+  return request(withProjectId(`/shots/${shotId}/images/${assetId}/move`, projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function retryEnvironmentPanorama(projectId, environmentId, assetId) {
+  return request(withProjectId(`/environments/${environmentId}/panorama-images/${assetId}/retry-generate`, projectId), {
+    method: "POST",
+  });
+}
+
+export function getEnvironmentPanoramaRegenerateConfig(projectId, environmentId, assetId) {
+  return request(withProjectId(`/environments/${environmentId}/panorama-images/${assetId}/regenerate-config`, projectId));
+}
+
 export function generateVideo(projectId, payload) {
   return request(withProjectId("/generate-video", projectId), {
     method: "POST",
@@ -249,6 +276,13 @@ export function updateAsset(projectId, assetId, payload) {
 export function deleteAsset(projectId, assetId) {
   return request(withProjectId(`/assets/${assetId}`, projectId), {
     method: "DELETE",
+  });
+}
+
+export function cropShotImage(projectId, shotId, payload) {
+  return request(withProjectId(`/shots/${shotId}/crop-image`, projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

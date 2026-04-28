@@ -14,6 +14,7 @@ export type ReferencePromptBody = {
   styleGuide?: string;
   characters?: ReferenceEntityPayload[];
   props?: ReferenceEntityPayload[];
+  environmentReferences?: ReferenceEntityPayload[];
 };
 
 const SCENE_ENTITY_MARKER = /\[@(char|prop):(\d+)\]/g;
@@ -89,6 +90,7 @@ export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
   const { entityType, name = "", desc = "", styleGuide } = body;
   const styleLine = styleGuide?.trim() ? `整体美术风格：${styleGuide.trim()}` : "";
   const linkedProps = normalizeSceneEntities(body.props);
+  const environmentReferences = normalizeSceneEntities(body.environmentReferences);
 
   if (entityType === "character") {
     const propReferenceLabels = linkedProps.map((item, index) => `图片${index + 1}:${formatEntityLabel(item, "未命名道具")}`);
@@ -140,13 +142,20 @@ export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
   }
 
   if (entityType === "environment") {
+    const environmentReferenceLabels = environmentReferences.map((item, index) => `图片${index + 1}:${formatEntityLabel(item, "未命名环境背景")}`);
+    const environmentReferenceRules = environmentReferences.map(
+      (item, index) => `图片${index + 1}对应环境背景${formatEntityLabel(item, "未命名环境背景")}`,
+    );
+
     return {
       styleGuide,
       shotText: [
         styleLine,
-        `360度全景环境图，名称：${name}。`,
+        ...environmentReferenceLabels,
+        environmentReferenceRules.length > 0 ? `请参考这些环境背景图：${environmentReferenceRules.join("；")}` : "",
         `环境描述：${desc}`,
         "生成单张 equirectangular 360 panorama，全景无缝衔接，覆盖完整水平视角。",
+        environmentReferences.length > 0 ? "参考图仅用于空间结构、材质、光线和氛围参考，最终画面仍必须输出完整的360度全景环境。" : "",
         "只表现环境本身，重点描述空间结构、地形、建筑、材质、光线、天气和氛围。",
         "不要出现人物，不要出现道具主体，不要出现文字、标识、边框、分屏或水印。",
       ]
@@ -155,7 +164,9 @@ export function buildReferencePrompt(body: ReferencePromptBody): ImageJobInput {
       scene: `360 panorama environment: ${desc}`,
       characters: [],
       props: [],
-      referenceImages: [],
+      referenceImages: environmentReferences
+        .filter((item) => item.imageUrl)
+        .map((item) => ({ imageUrl: String(item.imageUrl), role: "environment" as const, name: item.name, desc: item.desc })),
     };
   }
 

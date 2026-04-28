@@ -32,8 +32,8 @@ const scriptServiceModule = await import(pathToFileURL(path.join(originalCwd, "s
 
 const { buildServer } = serverModule as { buildServer: () => Promise<any> };
 const { createProject } = projectsIndexModule as { createProject: (code: string, name: string) => { id: string } };
-const { setProjectState, getProjectState, createProjectAsset, replaceSceneShots } = projectStoreModule as {
-  setProjectState: (projectId: string, project: any) => void;
+const { replaceProjectStateSnapshotForTests, getProjectState, createProjectAsset, replaceSceneShots } = projectStoreModule as {
+  replaceProjectStateSnapshotForTests: (projectId: string, project: any) => void;
   getProjectState: (projectId: string) => any;
   createProjectAsset: (projectId: string, entityType: string, entityId: number, assetType: string, asset: any) => any;
   replaceSceneShots: (projectId: string, sceneId: number, shots: any[]) => any;
@@ -69,7 +69,7 @@ describe("editor routes", () => {
     const project = created.json();
     assert.equal(project.code, "demo-a");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [{ id: 1, name: "阿木", desc: "少年", propIds: [], referenceImages: [], selectedReferenceImageId: undefined }],
@@ -89,10 +89,10 @@ describe("editor routes", () => {
     const sceneRes = await app.inject({
       method: "PATCH",
       url: `/api/scenes/1?projectId=${project.id}`,
-      payload: { environmentDesc: "晨雾山林" },
+      payload: { desc: "晨雾山林" },
     });
     assert.equal(sceneRes.statusCode, 200);
-    assert.equal(sceneRes.json().scenes[0].environmentDesc, "晨雾山林");
+    assert.equal(sceneRes.json().scenes[0].desc, "晨雾山林");
 
     const shotCreateRes = await app.inject({
       method: "POST",
@@ -145,7 +145,7 @@ describe("editor routes", () => {
     assert.equal(projectReadRes.statusCode, 200);
     const hydrated = projectReadRes.json();
     assert.equal(hydrated.styleGuide, "国风水彩");
-    assert.equal(hydrated.scenes[0].desc, "山林场景");
+    assert.equal(hydrated.scenes[0].desc, "晨雾山林");
     assert.equal(hydrated.scenes[0].environmentId, undefined);
     assert.equal(hydrated.shots.length, 2);
   });
@@ -159,7 +159,7 @@ describe("editor routes", () => {
     assert.equal(created.statusCode, 201);
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "国风写意",
       environments: [
@@ -270,7 +270,7 @@ describe("editor routes", () => {
     const imagePreviewRes = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "reference" },
+      payload: { shotId: 1, description: "阿木在晨雾中拔剑的定格画面", referenceAssetIds: ["scene-ref", "character-ref", "prop-ref-1"] },
     });
     assert.equal(imagePreviewRes.statusCode, 200);
     const imagePreview = imagePreviewRes.json();
@@ -278,6 +278,17 @@ describe("editor routes", () => {
     assert.match(imagePreview.prompt, /图片3: 青铜剑（道具）/);
     assert.doesNotMatch(imagePreview.prompt, /道具：一柄旧青铜剑/);
     assert.doesNotMatch(imagePreview.prompt, /一条褪色灰布条/);
+
+    await app.inject({
+      method: "POST",
+      url: `/api/shots/1/select-first-frame?projectId=${project.id}`,
+      payload: { assetId: "shot-ref" },
+    });
+    await app.inject({
+      method: "POST",
+      url: `/api/shots/1/select-last-frame?projectId=${project.id}`,
+      payload: { assetId: "shot-last" },
+    });
 
     const videoPreviewRes = await app.inject({
       method: "POST",
@@ -290,14 +301,10 @@ describe("editor routes", () => {
     assert.equal(videoPreview.duration, "7");
     assert.equal(videoPreview.aspectRatio, "9:16");
     assert.equal(videoPreview.sound, "on");
-    assert.equal(videoPreview.referenceImages.length, 4);
-    assert.deepEqual(
-      videoPreview.referenceImages.map((item: any) => item.name),
-      ["山林环境", "阿木", "青铜剑", "分镜参考图"],
-    );
-    assert.equal(videoPreview.firstFrame, undefined);
-    assert.equal(videoPreview.lastFrame, undefined);
-    assert.match(videoPreview.prompt, /<<<image_4>>> 对应 分镜参考图/);
+    assert.deepEqual(videoPreview.referenceImages, []);
+    assert.equal(videoPreview.firstFrame.name, "山林 / 首帧");
+    assert.equal(videoPreview.lastFrame.name, "山林 / 尾帧");
+    assert.match(videoPreview.prompt, /让<<<image_4>>>中的人物拔剑后看向镜头/);
 
     const missingReferenceRes = await app.inject({
       method: "POST",
@@ -305,10 +312,10 @@ describe("editor routes", () => {
       payload: { shotId: 2 },
     });
     assert.equal(missingReferenceRes.statusCode, 400);
-    assert.equal(missingReferenceRes.json().error, "参考图模式下，生成视频前必须先应用该分镜的参考图。");
+    assert.equal(missingReferenceRes.json().error, "生成视频前必须先同时指定首帧和尾帧。");
   });
 
-  it("falls back to shot description and camera when reference description and video prompt are empty", async () => {
+  it("requires explicit image description and independent video prompt", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -316,7 +323,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "写实风格",
       characters: [],
@@ -364,33 +371,28 @@ describe("editor routes", () => {
     const imagePreviewRes = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "reference" },
+      payload: { shotId: 1, description: "", referenceAssetIds: [] },
     });
-    assert.equal(imagePreviewRes.statusCode, 200);
-    const imagePreview = imagePreviewRes.json();
-    assert.match(imagePreview.prompt, /画面描述：阿木站在桥边停下脚步，望向河面\n运镜：中景，缓慢推进/);
-    assert.doesNotMatch(imagePreview.prompt, /这河真深/);
+    assert.equal(imagePreviewRes.statusCode, 400);
+    assert.equal(imagePreviewRes.json().error, "请先填写画面描述后再生成图片。");
 
     const videoPreviewRes = await app.inject({
       method: "POST",
       url: `/api/preview-video-prompt?projectId=${project.id}`,
       payload: { shotId: 1 },
     });
-    assert.equal(videoPreviewRes.statusCode, 200);
-    const videoPreview = videoPreviewRes.json();
-    assert.match(videoPreview.prompt, /阿木站在桥边停下脚步，望向河面\n运镜：中景，缓慢推进/);
-    assert.doesNotMatch(videoPreview.prompt, /这河真深/);
+    assert.equal(videoPreviewRes.statusCode, 400);
+    assert.equal(videoPreviewRes.json().error, "请先填写视频提示词");
 
     const firstFramePreviewRes = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "first_frame" },
+      payload: { shotId: 1, description: "桥边定格", referenceAssetIds: ["shot-ref"] },
     });
-    assert.equal(firstFramePreviewRes.statusCode, 400);
-    assert.equal(firstFramePreviewRes.json().error, "请先补充分镜对应的画面描述后再生成图片。");
+    assert.equal(firstFramePreviewRes.statusCode, 200);
   });
 
-  it("moves a shot image into the selected target type instead of keeping it in multiple types", async () => {
+  it("allows selecting any shot image as video first or last frame without moving asset types", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -398,7 +400,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       environments: [],
@@ -447,13 +449,8 @@ describe("editor routes", () => {
     });
     assert.equal(moveToLastFrameRes.statusCode, 200);
     const movedShot = moveToLastFrameRes.json().shots[0];
-    assert.equal(movedShot.selectedReferenceImageId, undefined);
     assert.equal(movedShot.selectedLastFrameImageId, "shot-ref");
-    assert.equal(movedShot.images.find((asset: any) => asset.id === "shot-ref")?.shotImageType, "last_frame");
-    assert.deepEqual(
-      movedShot.images.filter((asset: any) => asset.shotImageType === "reference").map((asset: any) => asset.id),
-      [],
-    );
+    assert.equal(movedShot.images.find((asset: any) => asset.id === "shot-ref")?.shotImageType, "reference");
 
     const previewRes = await app.inject({
       method: "POST",
@@ -461,7 +458,7 @@ describe("editor routes", () => {
       payload: { shotId: 1 },
     });
     assert.equal(previewRes.statusCode, 400);
-    assert.equal(previewRes.json().error, "参考图模式下，生成视频前必须先应用该分镜的参考图。");
+    assert.equal(previewRes.json().error, "请先填写视频提示词");
   });
 
   it("creates a pending derived video asset when generating sound effects for a video candidate", async () => {
@@ -472,7 +469,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       environments: [],
@@ -536,7 +533,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "国风",
       environments: [{ id: 1, name: "古街", desc: "夜色古街", panoramaImages: [], selectedPanoramaImageId: undefined, referenceImages: [], selectedReferenceImageId: undefined }],
@@ -561,7 +558,7 @@ describe("editor routes", () => {
   it("persists linked asset state from backend task lifecycle", () => {
     const project = createProject("demo-c", "Demo C");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [],
@@ -624,7 +621,7 @@ describe("editor routes", () => {
   it("creates pending assets in backend state before task execution", () => {
     const project = createProject("demo-d", "Demo D");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [{ id: 1, name: "阿木", desc: "少年", propIds: [], referenceImages: [], selectedReferenceImageId: undefined }],
@@ -681,7 +678,7 @@ describe("editor routes", () => {
   it("auto-selects newly completed entity reference when no selection exists", () => {
     const project = createProject("demo-e", "Demo E");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [
@@ -712,7 +709,7 @@ describe("editor routes", () => {
   it("does not override existing selected entity reference on later completions", () => {
     const project = createProject("demo-f", "Demo F");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [
@@ -744,7 +741,7 @@ describe("editor routes", () => {
   it("replaces scene shots with database-assigned ids to avoid cross-scene collisions", () => {
     const project = createProject("demo-h", "Demo H");
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       characters: [],
@@ -824,7 +821,7 @@ describe("editor routes", () => {
     assert.equal(created.statusCode, 201);
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "测试剧本",
       styleGuide: "",
       characters: [],
@@ -865,7 +862,7 @@ describe("editor routes", () => {
     assert.ok(["pending", "running", "done", "failed"].includes(task.status));
   });
 
-  it("uses only first and last frames in frame-pair video mode", async () => {
+  it("uses only first and last frames from selected shot images for video preview", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -873,7 +870,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "电影感",
       environments: [
@@ -926,16 +923,14 @@ describe("editor routes", () => {
             { id: "last", storageKey: "assets/last.png", status: "done", progress: 1, shotImageType: "last_frame" },
           ],
           videos: [],
-          selectedReferenceImageId: undefined,
           selectedVideoId: undefined,
           selectedFirstFrameImageId: "first",
           selectedLastFrameImageId: "last",
-          videoImageMode: "frame_pair",
           videoMode: "std",
           videoDuration: "5",
           videoAspectRatio: "16:9",
           videoSound: "off",
-          videoPrompt: "",
+          videoPrompt: "两帧之间产生动作过渡",
         },
       ],
     });
@@ -948,12 +943,12 @@ describe("editor routes", () => {
     assert.equal(videoPreviewRes.statusCode, 200);
     const videoPreview = videoPreviewRes.json();
     assert.deepEqual(videoPreview.referenceImages, []);
-    assert.equal(videoPreview.firstFrame.name, "首帧");
-    assert.equal(videoPreview.lastFrame.name, "尾帧");
-    assert.doesNotMatch(videoPreview.prompt, /<<<image_1>>>/);
+    assert.equal(videoPreview.firstFrame.name, "街道 / 首帧");
+    assert.equal(videoPreview.lastFrame.name, "街道 / 尾帧");
+    assert.match(videoPreview.prompt, /两帧之间产生动作过渡/);
   });
 
-  it("requires applied opposite frame when first or last frame prompt opts in to reference it", async () => {
+  it("requires explicit image description for prompt preview", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -961,7 +956,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       environments: [],
@@ -976,21 +971,17 @@ describe("editor routes", () => {
           dialogue: "",
           camera: "推近",
           referenceFrameDescription: "",
-          firstFrameDescription: "人物起身",
-          lastFrameDescription: "人物转身完成",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
           sceneId: 1,
           characterIds: [],
           propIds: [],
           environmentImageIds: [],
           images: [],
           videos: [],
-          selectedReferenceImageId: undefined,
           selectedVideoId: undefined,
           selectedFirstFrameImageId: undefined,
           selectedLastFrameImageId: undefined,
-          useLastFrameAsFirstFrameReference: true,
-          useFirstFrameAsLastFrameReference: true,
-          videoImageMode: "reference",
           videoMode: "std",
           videoDuration: "5",
           videoAspectRatio: "16:9",
@@ -1003,21 +994,20 @@ describe("editor routes", () => {
     const firstFramePreview = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "first_frame" },
+      payload: { shotId: 1, description: "", referenceAssetIds: [] },
     });
     assert.equal(firstFramePreview.statusCode, 400);
-    assert.equal(firstFramePreview.json().error, "已勾选参考尾帧，请先应用尾帧图片。");
+    assert.equal(firstFramePreview.json().error, "请先填写画面描述后再生成图片。");
 
     const lastFramePreview = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "last_frame" },
+      payload: { shotId: 1, description: "人物转身完成", referenceAssetIds: [] },
     });
-    assert.equal(lastFramePreview.statusCode, 400);
-    assert.equal(lastFramePreview.json().error, "已勾选参考首帧，请先应用首帧图片。");
+    assert.equal(lastFramePreview.statusCode, 200);
   });
 
-  it("adds opposite applied frame into image prompt references when checkbox is enabled", async () => {
+  it("includes cross-shot image references in image prompt preview", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -1025,7 +1015,7 @@ describe("editor routes", () => {
     });
     const project = created.json();
 
-    setProjectState(project.id, {
+    replaceProjectStateSnapshotForTests(project.id, {
       scriptText: "",
       styleGuide: "",
       environments: [],
@@ -1040,24 +1030,20 @@ describe("editor routes", () => {
           dialogue: "",
           camera: "平移",
           referenceFrameDescription: "",
-          firstFrameDescription: "人物正要回头",
-          lastFrameDescription: "人物已经回头看向镜头",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
           sceneId: 1,
           characterIds: [],
           propIds: [],
           environmentImageIds: [],
           images: [
-            { id: "first", storageKey: "assets/first.png", status: "done", progress: 1, shotImageType: "first_frame" },
-            { id: "last", storageKey: "assets/last.png", status: "done", progress: 1, shotImageType: "last_frame" },
+            { id: "first", storageKey: "assets/first.png", status: "done", progress: 1, shotImageType: "reference" },
+            { id: "last", storageKey: "assets/last.png", status: "done", progress: 1, shotImageType: "reference" },
           ],
           videos: [],
-          selectedReferenceImageId: undefined,
           selectedVideoId: undefined,
           selectedFirstFrameImageId: "first",
           selectedLastFrameImageId: "last",
-          useLastFrameAsFirstFrameReference: true,
-          useFirstFrameAsLastFrameReference: true,
-          videoImageMode: "reference",
           videoMode: "std",
           videoDuration: "5",
           videoAspectRatio: "16:9",
@@ -1070,17 +1056,388 @@ describe("editor routes", () => {
     const firstFramePreview = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "first_frame" },
+      payload: { shotId: 1, description: "人物正要回头", referenceAssetIds: ["last"] },
     });
     assert.equal(firstFramePreview.statusCode, 200);
-    assert.match(firstFramePreview.json().prompt, /图片1: 尾帧参考图（环境）/);
+    assert.match(firstFramePreview.json().prompt, /图片1: 街口 \/ 分镜1（分镜图）/);
 
     const lastFramePreview = await app.inject({
       method: "POST",
       url: `/api/preview-image-prompt?projectId=${project.id}`,
-      payload: { shotId: 1, shotImageType: "last_frame" },
+      payload: { shotId: 1, description: "人物已经回头看向镜头", referenceAssetIds: ["first"] },
     });
     assert.equal(lastFramePreview.statusCode, 200);
-    assert.match(lastFramePreview.json().prompt, /图片1: 首帧参考图（环境）/);
+    assert.match(lastFramePreview.json().prompt, /图片1: 街口 \/ 分镜1（分镜图）/);
+  });
+
+  it("loads regenerate config from the original image task input", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-r1", name: "Demo R1" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "",
+      environments: [
+        {
+          id: 1,
+          name: "巷口",
+          desc: "巷口环境",
+          panoramaImages: [],
+          selectedPanoramaImageId: undefined,
+          referenceImages: [{ id: "env-ref", storageKey: "assets/env-ref.png", status: "done", progress: 1 }],
+          selectedReferenceImageId: undefined,
+        },
+      ],
+      characters: [
+        {
+          id: 1,
+          name: "阿木",
+          desc: "少年",
+          referenceImages: [{ id: "char-ref", storageKey: "assets/char-ref.png", status: "done", progress: 1 }],
+          selectedReferenceImageId: undefined,
+          propIds: [],
+        },
+      ],
+      scenes: [{ id: 1, name: "巷口", desc: "巷口", environmentId: 1, characterIds: [1], propIds: [] }],
+      props: [],
+      shots: [
+        {
+          id: 1,
+          order: 1,
+          description: "",
+          dialogue: "",
+          camera: "",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [1],
+          propIds: [],
+          environmentImageIds: [],
+          images: [
+            { id: "other-shot-image", storageKey: "assets/other-shot.png", status: "done", progress: 1 },
+            { id: "generated-shot-image", storageKey: "assets/generated.png", status: "done", progress: 1, taskId: "regen-task" },
+          ],
+          videos: [],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: undefined,
+          selectedFirstFrameImageId: undefined,
+          selectedLastFrameImageId: undefined,
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+      ],
+    });
+
+    createTask({
+      id: "regen-task",
+      projectId: project.id,
+      type: "image",
+      assetId: "generated-shot-image",
+      input: {
+        shotText: "画面描述：阿木在巷口回头看向镜头\n画面中不要出现任何文字、字幕、对白气泡、标题、标注、旁白、水印或 logo，只生成纯视觉画面。",
+        referenceImages: [
+          { storageKey: "assets/other-shot.png", role: "shot", name: "巷口 / 分镜1" },
+          { storageKey: "assets/char-ref.png", role: "character", name: "阿木" },
+          { storageKey: "assets/env-ref.png", role: "environment", name: "巷口" },
+        ],
+      },
+    });
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/shots/1/images/generated-shot-image/regenerate-config?projectId=${project.id}`,
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), {
+      description: "阿木在巷口回头看向镜头",
+      referenceAssetIds: ["other-shot-image", "char-ref", "env-ref"],
+    });
+  });
+
+  it("retries failed image generation on the same asset without opening a new candidate", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-retryimg", name: "Demo RetryImg" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "国风",
+      environments: [],
+      characters: [],
+      scenes: [{ id: 1, name: "巷口", desc: "巷口", environmentId: undefined, characterIds: [], propIds: [] }],
+      props: [],
+      shots: [
+        {
+          id: 1,
+          order: 1,
+          description: "",
+          dialogue: "",
+          camera: "",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [],
+          propIds: [],
+          environmentImageIds: [],
+          images: [{ id: "failed-image", storageKey: undefined, status: "failed", progress: 1, taskId: "old-image-task" }],
+          videos: [],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: undefined,
+          selectedFirstFrameImageId: undefined,
+          selectedLastFrameImageId: undefined,
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+      ],
+    });
+
+    createTask({
+      id: "old-image-task",
+      projectId: project.id,
+      type: "image",
+      assetId: "failed-image",
+      input: {
+        styleGuide: "国风",
+        shotText: "画面描述：阿木在巷口停步\n画面中不要出现任何文字、字幕、对白气泡、标题、标注、旁白、水印或 logo，只生成纯视觉画面。",
+        scene: "",
+        characters: [],
+        props: [],
+        referenceImages: [],
+      },
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/shots/1/images/failed-image/retry-generate?projectId=${project.id}`,
+    });
+    assert.equal(res.statusCode, 200);
+    const retriedAsset = res.json().shots[0].images.find((item: any) => item.id === "failed-image");
+    assert.equal(retriedAsset.status, "pending");
+    assert.equal(retriedAsset.id, "failed-image");
+    assert.notEqual(retriedAsset.taskId, "old-image-task");
+    assert.equal(res.json().shots[0].images.length, 1);
+  });
+
+  it("moves a shot image to another shot and clears source frame selections", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-moveimg", name: "Demo MoveImg" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "",
+      environments: [],
+      characters: [],
+      scenes: [{ id: 1, name: "巷口", desc: "巷口", environmentId: undefined, characterIds: [], propIds: [] }],
+      props: [],
+      shots: [
+        {
+          id: 1,
+          order: 1,
+          description: "源分镜",
+          dialogue: "",
+          camera: "",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [],
+          propIds: [],
+          environmentImageIds: [],
+          images: [{ id: "move-image", storageKey: "assets/move-image.png", status: "done", progress: 1 }],
+          videos: [],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: undefined,
+          selectedFirstFrameImageId: "move-image",
+          selectedLastFrameImageId: "move-image",
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+        {
+          id: 2,
+          order: 2,
+          description: "目标分镜",
+          dialogue: "",
+          camera: "",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [],
+          propIds: [],
+          environmentImageIds: [],
+          images: [],
+          videos: [],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: undefined,
+          selectedFirstFrameImageId: undefined,
+          selectedLastFrameImageId: undefined,
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/shots/1/images/move-image/move?projectId=${project.id}`,
+      payload: { targetShotId: 2 },
+    });
+    assert.equal(res.statusCode, 200);
+    const sourceShot = res.json().shots.find((item: any) => item.id === 1);
+    const targetShot = res.json().shots.find((item: any) => item.id === 2);
+    assert.equal(sourceShot.images.length, 0);
+    assert.equal(sourceShot.selectedFirstFrameImageId, undefined);
+    assert.equal(sourceShot.selectedLastFrameImageId, undefined);
+    assert.equal(targetShot.images.length, 1);
+    assert.equal(targetShot.images[0].id, "move-image");
+  });
+
+  it("includes environment background references in panorama prompt preview", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-envref", name: "Demo EnvRef" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "国风动画",
+      environments: [
+        {
+          id: 1,
+          name: "目标环境",
+          desc: "树林里的空地",
+          panoramaImages: [],
+          selectedPanoramaImageId: undefined,
+          referenceImages: [],
+          selectedReferenceImageId: undefined,
+        },
+        {
+          id: 2,
+          name: "参考环境",
+          desc: "山谷里的营地",
+          panoramaImages: [],
+          selectedPanoramaImageId: undefined,
+          referenceImages: [{ id: "env-bg-1", storageKey: "assets/env-bg-1.png", status: "done", progress: 1 }],
+          selectedReferenceImageId: "env-bg-1",
+        },
+      ],
+      characters: [],
+      scenes: [],
+      props: [],
+      shots: [],
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/preview-reference-prompt?projectId=${project.id}`,
+      payload: {
+        entityType: "environment",
+        name: "目标环境",
+        desc: "树林里的空地",
+        styleGuide: "国风动画",
+        environmentReferences: [{ id: 2, name: "参考环境", desc: "山谷里的营地", imageUrl: "https://example.com/env-bg-1.png" }],
+      },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.match(body.prompt, /请参考这些环境背景图：图片1对应环境背景参考环境/);
+    assert.equal(body.referenceImages.length, 1);
+    assert.equal(body.referenceImages[0].role, "environment");
+    assert.equal(body.referenceImages[0].name, "参考环境");
+  });
+
+  it("retries failed environment panorama generation on the same asset", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-envretry", name: "Demo EnvRetry" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "",
+      environments: [
+        {
+          id: 1,
+          name: "山谷营地",
+          desc: "环境设定参考",
+          lastPanoramaDescription: "用于生成全景图的描述",
+          panoramaImages: [{ id: "failed-panorama", storageKey: undefined, status: "failed", progress: 1, taskId: "old-panorama-task" }],
+          selectedPanoramaImageId: undefined,
+          referenceImages: [],
+          selectedReferenceImageId: undefined,
+        },
+      ],
+      characters: [],
+      scenes: [],
+      props: [],
+      shots: [],
+    });
+
+    createTask({
+      id: "old-panorama-task",
+      projectId: project.id,
+      type: "image",
+      assetId: "failed-panorama",
+      input: {
+        styleGuide: "",
+        shotText: "画面描述：用于生成全景图的描述",
+        scene: "360 panorama environment: 用于生成全景图的描述",
+        characters: [],
+        props: [],
+        referenceImages: [],
+      },
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/environments/1/panorama-images/failed-panorama/retry-generate?projectId=${project.id}`,
+    });
+    assert.equal(res.statusCode, 200);
+    const retriedAsset = res.json().environments[0].panoramaImages.find((item: any) => item.id === "failed-panorama");
+    assert.equal(retriedAsset.status, "pending");
+    assert.equal(retriedAsset.id, "failed-panorama");
+    assert.notEqual(retriedAsset.taskId, "old-panorama-task");
+    assert.equal(res.json().environments[0].panoramaImages.length, 1);
   });
 });

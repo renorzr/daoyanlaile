@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   analyzeScript,
+  cropShotImage as requestCropShotImage,
   createEnvironmentBackgroundImage,
   createProject as requestCreateProject,
   createShot as requestCreateShot,
@@ -12,8 +13,11 @@ import {
   generateSceneShots as requestSceneShots,
   generateVideoAudio,
   generateVideo,
+  getEnvironmentPanoramaRegenerateConfig as requestEnvironmentPanoramaRegenerateConfig,
   getProject,
   getProjects,
+  getShotImageRegenerateConfig as requestShotImageRegenerateConfig,
+  moveShotImage as requestMoveShotImage,
   moveShotDown as requestMoveShotDown,
   moveShotUp as requestMoveShotUp,
   pollTask,
@@ -21,13 +25,14 @@ import {
   previewReferencePrompt,
   previewVideoPrompt as requestVideoPromptPreview,
   getTask as requestTask,
+  retryShotImage as requestRetryShotImage,
+  retryEnvironmentPanorama as requestRetryEnvironmentPanorama,
   selectEnvironmentPanorama as requestSelectEnvironmentPanorama,
   selectEnvironmentReference as requestSelectEnvironmentReference,
   selectCharacterReference as requestSelectCharacterReference,
   selectPropReference as requestSelectPropReference,
   selectShotFirstFrame as requestSelectShotFirstFrame,
   selectShotLastFrame as requestSelectShotLastFrame,
-  selectShotReferenceImage as requestSelectShotReferenceImage,
   selectShotVideo as requestSelectShotVideo,
   setCharacterProps as requestSetCharacterProps,
   setSceneCharacters as requestSetSceneCharacters,
@@ -142,6 +147,7 @@ async function runGeneratedAssetTask({
   addLocalAsset,
   patchLocalAsset,
   onDone,
+  awaitCompletion = true,
 }) {
   let createdAssetId;
   let createdTaskId;
@@ -158,41 +164,60 @@ async function runGeneratedAssetTask({
       status: "running",
       progress: 0.05,
     });
-
-    const result = await pollTask(projectId, taskId, (task) => {
-      useTaskProgressStore.getState().setTaskProgress(taskId, {
-        status: task.status,
-        progress: typeof task.progress === "number" ? task.progress : 0,
-        message: task.message,
-        error: task.error,
-      });
-
-      const patch = {
-        status: task.status,
-        progress: task.status === "done" || task.status === "failed" ? typeof task.progress === "number" ? task.progress : 0 : 0.05,
-        error: task.status === "failed" ? task.error : undefined,
-      };
-
-      if (task.status === "done") {
-        patch.url = task.output?.url ?? "";
-        patch.storageKey = task.output?.storageKey;
-        patch.progress = 1;
-        useTaskProgressStore.getState().clearTaskProgress(taskId);
-      }
-
-      patchLocalAsset(asset.id, patch);
-
-      if (task.status === "done") {
-        onDone?.(asset, task);
-      }
+    useTaskProgressStore.getState().setTaskProgress(taskId, {
+      status: "running",
+      progress: 0.05,
+      startedAt: Date.now(),
     });
 
-    if (result.timedOut) {
-      useTaskProgressStore.getState().setTaskProgress(taskId, {
-        status: result.task?.status ?? "running",
-        progress: typeof result.task?.progress === "number" ? result.task.progress : 0,
-        message: "任务仍在后端处理中，请稍后查看最新状态。",
-        error: result.task?.error,
+    const monitorTask = async () => {
+      const result = await pollTask(projectId, taskId, (task) => {
+        useTaskProgressStore.getState().setTaskProgress(taskId, {
+          status: task.status,
+          progress: typeof task.progress === "number" ? task.progress : 0,
+          message: task.message,
+          error: task.error,
+        });
+
+        const patch = {
+          status: task.status,
+          progress: task.status === "done" || task.status === "failed" ? typeof task.progress === "number" ? task.progress : 0 : 0.05,
+          error: task.status === "failed" ? task.error : undefined,
+        };
+
+        if (task.status === "done") {
+          patch.url = task.output?.url ?? "";
+          patch.storageKey = task.output?.storageKey;
+          patch.progress = 1;
+          useTaskProgressStore.getState().clearTaskProgress(taskId);
+        }
+
+        patchLocalAsset(asset.id, patch);
+
+        if (task.status === "done") {
+          onDone?.(asset, task);
+        }
+      });
+
+      if (result.timedOut) {
+        useTaskProgressStore.getState().setTaskProgress(taskId, {
+          status: result.task?.status ?? "running",
+          progress: typeof result.task?.progress === "number" ? result.task.progress : 0,
+          message: "任务仍在后端处理中，请稍后查看最新状态。",
+          error: result.task?.error,
+        });
+      }
+    };
+
+    if (awaitCompletion) {
+      await monitorTask();
+    } else {
+      void monitorTask().catch((error) => {
+        useTaskProgressStore.getState().setTaskProgress(taskId, {
+          status: "running",
+          message: error instanceof Error ? error.message : "获取任务状态失败，请稍后查看最新状态。",
+        });
+        console.error(error);
       });
     }
   } catch (error) {
@@ -599,6 +624,110 @@ export const useStoryboardStore = create((set, get) => ({
     replaceWithServerProject(set, project);
   },
 
+  previewEnvironmentPanoramaPrompt: async (environmentId, desc, referenceAssetIds = []) => {
+    const state = get();
+    const projectId = state.currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const environment = state.environments.find((item) => item.id === environmentId);
+    if (!environment) {
+      throw new Error("Environment not found");
+    }
+
+    const environmentReferences = state.environments
+      .filter((item) => item.id !== environmentId)
+      .flatMap((item) =>
+        (item.referenceImages ?? [])
+          .filter((asset) => referenceAssetIds.includes(asset.id) && asset.status === "done" && asset.url)
+          .map((asset) => ({ id: item.id, name: item.name, desc: item.desc, imageUrl: asset.url })),
+      );
+
+    return previewReferencePrompt(projectId, {
+      entityType: "environment",
+      name: environment.name ?? `entity-${environment.id}`,
+      desc,
+      styleGuide: state.styleGuide,
+      characters: [],
+      props: [],
+      environmentReferences,
+    });
+  },
+
+  generateEnvironmentPanorama: async (environmentId, desc, referenceAssetIds = []) => {
+    const state = get();
+    const projectId = state.currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const environment = state.environments.find((item) => item.id === environmentId);
+    if (!environment) {
+      throw new Error("Environment not found");
+    }
+
+    const pending = (environment.panoramaImages ?? []).some((asset) => asset.status === "pending" || asset.status === "running");
+    if (pending) {
+      return;
+    }
+
+    set((currentState) => ({
+      environments: updateEntity(currentState.environments, environmentId, (item) => ({
+        ...item,
+        lastPanoramaDescription: desc,
+      })),
+    }));
+
+    const persistedProject = await requestUpdateEnvironment(projectId, environmentId, { lastPanoramaDescription: desc });
+    replaceWithServerProject(set, persistedProject);
+
+    const environmentReferences = state.environments
+      .filter((item) => item.id !== environmentId)
+      .flatMap((item) =>
+        (item.referenceImages ?? [])
+          .filter((asset) => referenceAssetIds.includes(asset.id) && asset.status === "done" && asset.url)
+          .map((asset) => ({ id: item.id, name: item.name, desc: item.desc, imageUrl: asset.url })),
+      );
+
+    await runGeneratedAssetTask({
+      projectId,
+      requestTask: () =>
+        generateReferenceImage(projectId, {
+          entityId: environmentId,
+          entityType: "environment",
+          name: environment.name ?? `entity-${environment.id}`,
+          desc,
+          styleGuide: state.styleGuide,
+          characters: [],
+          props: [],
+          environmentReferences,
+        }),
+      addLocalAsset: (asset) => addEnvironmentPanoramaAssetLocal(set, environmentId, asset),
+      patchLocalAsset: (assetId, patch) => patchEnvironmentPanoramaAssetLocal(set, environmentId, assetId, patch),
+      awaitCompletion: false,
+    });
+  },
+
+  retryEnvironmentPanorama: async (environmentId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await requestRetryEnvironmentPanorama(projectId, environmentId, assetId);
+    replaceWithServerProject(set, project);
+  },
+
+  getEnvironmentPanoramaRegenerateConfig: async (environmentId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    return requestEnvironmentPanoramaRegenerateConfig(projectId, environmentId, assetId);
+  },
+
   generateEntityReferenceImage: async (entityType, entityId) => {
     const state = get();
     const projectId = state.currentProjectId;
@@ -746,13 +875,59 @@ export const useStoryboardStore = create((set, get) => ({
     void requestDeleteAsset(projectId, assetId).then((project) => replaceWithServerProject(set, project));
   },
 
-  selectShotImageAsset: (shotId, shotImageType, assetId) => {
+  cropShotImage: async (shotId, sourceAssetId, imageBase64) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await requestCropShotImage(projectId, shotId, { sourceAssetId, imageBase64 });
+    replaceWithServerProject(set, project);
+  },
+
+  getShotImageRegenerateConfig: async (shotId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    return requestShotImageRegenerateConfig(projectId, shotId, assetId);
+  },
+
+  moveShotImage: async (shotId, assetId, targetShotId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await requestMoveShotImage(projectId, shotId, assetId, { targetShotId });
+    replaceWithServerProject(set, project);
+  },
+
+  retryShotImage: async (shotId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await requestRetryShotImage(projectId, shotId, assetId);
+    replaceWithServerProject(set, project);
+  },
+
+  selectShotFirstFrame: (shotId, assetId) => {
     const projectId = get().currentProjectId;
     if (!projectId) {
       return;
     }
-    const requestFn = shotImageType === "reference" ? requestSelectShotReferenceImage : shotImageType === "first_frame" ? requestSelectShotFirstFrame : requestSelectShotLastFrame;
-    void requestFn(projectId, shotId, assetId).then((project) => replaceWithServerProject(set, project));
+    void requestSelectShotFirstFrame(projectId, shotId, assetId).then((project) => replaceWithServerProject(set, project));
+  },
+
+  selectShotLastFrame: (shotId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      return;
+    }
+    void requestSelectShotLastFrame(projectId, shotId, assetId).then((project) => replaceWithServerProject(set, project));
   },
 
   updateVideoAsset: (shotId, assetId, patch) => {
@@ -850,7 +1025,7 @@ export const useStoryboardStore = create((set, get) => ({
     void requestUpdateShot(projectId, shotId, patch).then((project) => replaceWithServerProject(set, project));
   },
 
-  generateShotImage: async (shotId, shotImageType) => {
+  generateShotImage: async (shotId, description, referenceAssetIds = []) => {
     const state = get();
     const projectId = state.currentProjectId;
     if (!projectId) {
@@ -862,20 +1037,11 @@ export const useStoryboardStore = create((set, get) => ({
       return;
     }
 
-    const description =
-      shotImageType === "first_frame"
-          ? shot.firstFrameDescription ?? ""
-          : shotImageType === "last_frame"
-            ? shot.lastFrameDescription ?? ""
-            : undefined;
-
-    if (shotImageType !== "reference" && !description?.trim()) {
-      throw new Error("请先补充分镜对应的画面描述后再生成图片。");
+    if (!description?.trim()) {
+      throw new Error("请先填写画面描述后再生成图片。");
     }
 
-    const existingPending = shot.images.some(
-      (asset) => asset.shotImageType === shotImageType && (asset.status === "pending" || asset.status === "running"),
-    );
+    const existingPending = shot.images.some((asset) => asset.status === "pending" || asset.status === "running");
 
     if (existingPending) {
       return;
@@ -883,26 +1049,14 @@ export const useStoryboardStore = create((set, get) => ({
 
     await runGeneratedAssetTask({
       projectId,
-      requestTask: () => generateImage(projectId, { shotId, shotImageType }),
+      requestTask: () => generateImage(projectId, { shotId, description, referenceAssetIds }),
       addLocalAsset: (asset) => addShotImageAssetLocal(set, shotId, asset),
       patchLocalAsset: (assetId, patch) => patchShotImageAssetLocal(set, shotId, assetId, patch),
-      onDone: (asset) => {
-        const currentShot = get().shots.find((item) => item.id === shotId);
-        const selectedId =
-          shotImageType === "reference"
-            ? currentShot?.selectedReferenceImageId
-            : shotImageType === "first_frame"
-              ? currentShot?.selectedFirstFrameImageId
-              : currentShot?.selectedLastFrameImageId;
-
-        if (!selectedId) {
-          get().selectShotImageAsset(shotId, shotImageType, asset.id);
-        }
-      },
+      awaitCompletion: false,
     });
   },
 
-  generateVideo: async (shotId) => {
+  generateVideo: async (shotId, config = {}) => {
     const state = get();
     const projectId = state.currentProjectId;
     if (!projectId) {
@@ -924,9 +1078,10 @@ export const useStoryboardStore = create((set, get) => ({
 
     await runGeneratedAssetTask({
       projectId,
-      requestTask: () => generateVideo(projectId, { shotId }),
+      requestTask: () => generateVideo(projectId, { shotId, ...config }),
       addLocalAsset: (asset) => addShotVideoAssetLocal(set, shotId, asset),
       patchLocalAsset: (assetId, patch) => patchShotVideoAssetLocal(set, shotId, assetId, patch),
+      awaitCompletion: false,
     });
   },
 
@@ -951,24 +1106,24 @@ export const useStoryboardStore = create((set, get) => ({
     });
   },
 
-  previewImagePrompt: async (shotId, shotImageType) => {
+  previewImagePrompt: async (shotId, description, referenceAssetIds = []) => {
     const projectId = get().currentProjectId;
 
     if (!projectId) {
       throw new Error("分镜不存在");
     }
 
-    return requestImagePromptPreview(projectId, { shotId, shotImageType });
+    return requestImagePromptPreview(projectId, { shotId, description, referenceAssetIds });
   },
 
-  previewVideoPrompt: async (shotId) => {
+  previewVideoPrompt: async (shotId, config = {}) => {
     const projectId = get().currentProjectId;
 
     if (!projectId) {
       throw new Error("请先选择短剧项目");
     }
 
-    return requestVideoPromptPreview(projectId, { shotId });
+    return requestVideoPromptPreview(projectId, { shotId, ...config });
   },
 }));
 
@@ -977,6 +1132,7 @@ function normalizeProject(project) {
     id: Number(environment.id ?? index + 1),
     name: environment.name ?? `环境${index + 1}`,
     desc: environment.desc ?? "",
+    lastPanoramaDescription: environment.lastPanoramaDescription ?? "",
     panoramaImages: (environment.panoramaImages ?? []).map((asset) => ({ ...asset })) ?? [],
     selectedPanoramaImageId:
       environment.selectedPanoramaImageId ??
@@ -1020,12 +1176,8 @@ function normalizeProject(project) {
     const selectedReferenceImage = images.find(
       (asset) => asset.id === shot.selectedReferenceImageId && asset.shotImageType === "reference" && asset.status === "done" && asset.url,
     );
-    const selectedFirstFrameImage = images.find(
-      (asset) => asset.id === shot.selectedFirstFrameImageId && asset.shotImageType === "first_frame" && asset.status === "done" && asset.url,
-    );
-    const selectedLastFrameImage = images.find(
-      (asset) => asset.id === shot.selectedLastFrameImageId && asset.shotImageType === "last_frame" && asset.status === "done" && asset.url,
-    );
+    const selectedFirstFrameImageId = typeof shot.selectedFirstFrameImageId === "string" ? shot.selectedFirstFrameImageId : undefined;
+    const selectedLastFrameImageId = typeof shot.selectedLastFrameImageId === "string" ? shot.selectedLastFrameImageId : undefined;
 
     return {
       id: Number.isFinite(normalizedId) && normalizedId > 0 ? normalizedId : index + 1,
@@ -1045,8 +1197,8 @@ function normalizeProject(project) {
       selectedReferenceImageId:
         selectedReferenceImage?.id ?? images.find((asset) => asset.shotImageType === "reference" && asset.status === "done" && asset.url)?.id,
       selectedVideoId: shot.selectedVideoId,
-      selectedFirstFrameImageId: selectedFirstFrameImage?.id,
-      selectedLastFrameImageId: selectedLastFrameImage?.id,
+      selectedFirstFrameImageId,
+      selectedLastFrameImageId,
       useLastFrameAsFirstFrameReference: Boolean(shot.useLastFrameAsFirstFrameReference),
       useFirstFrameAsLastFrameReference: Boolean(shot.useFirstFrameAsLastFrameReference),
       videoImageMode: shot.videoImageMode === "frame_pair" ? "frame_pair" : "reference",

@@ -176,7 +176,8 @@ export default function StoryboardPage({ onPreviewImage, routeSceneId, routeShot
             {selectedShot ? (
               <ShotDetail
                 shot={selectedShot}
-                shots={sceneShots}
+                allShots={shots}
+                sceneShots={sceneShots}
                 onPreviewImage={onPreviewImage}
                 onDeleteShot={() => {
                   if (!window.confirm("确认删除这个分镜吗？")) {
