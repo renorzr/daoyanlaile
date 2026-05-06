@@ -2,18 +2,7 @@
 
 一个本地运行的 AI 短剧制作工具，包含剧本解析、实体设定、参考图生成、按场景分镜拆解、分镜三图生成和视频生成。
 
-## 演示视频
-
-<iframe
-  src="https://player.bilibili.com/player.html?bvid=BV1mcRtBZEGx&page=1"
-  width="100%"
-  height="480"
-  scrolling="no"
-  frameborder="no"
-  allowfullscreen="true"
-></iframe>
-
-如果当前平台不支持嵌入播放器，可直接打开：<https://www.bilibili.com/video/BV1mcRtBZEGx>
+[![导演来了演示视频](docs/demo-cover.jpg)](https://www.bilibili.com/video/BV1mcRtBZEGx)
 
 ## 核心能力
 
