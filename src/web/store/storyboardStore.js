@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   analyzeScript,
+  copyEnvironmentImageToShot as requestCopyEnvironmentImageToShot,
   cropShotImage as requestCropShotImage,
   createEnvironmentBackgroundImage,
   createProject as requestCreateProject,
@@ -901,6 +902,16 @@ export const useStoryboardStore = create((set, get) => ({
     }
 
     const project = await requestMoveShotImage(projectId, shotId, assetId, { targetShotId });
+    replaceWithServerProject(set, project);
+  },
+
+  copyEnvironmentImageToShot: async (shotId, assetId) => {
+    const projectId = get().currentProjectId;
+    if (!projectId) {
+      throw new Error("请先选择短剧项目");
+    }
+
+    const project = await requestCopyEnvironmentImageToShot(projectId, shotId, assetId);
     replaceWithServerProject(set, project);
   },
 

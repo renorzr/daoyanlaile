@@ -72,6 +72,13 @@ export function moveShotImage(projectId, shotId, assetId, payload) {
   });
 }
 
+export function copyEnvironmentImageToShot(projectId, shotId, assetId) {
+  return request(withProjectId(`/shots/${shotId}/copy-environment-image`, projectId), {
+    method: "POST",
+    body: JSON.stringify({ assetId }),
+  });
+}
+
 export function retryEnvironmentPanorama(projectId, environmentId, assetId) {
   return request(withProjectId(`/environments/${environmentId}/panorama-images/${assetId}/retry-generate`, projectId), {
     method: "POST",

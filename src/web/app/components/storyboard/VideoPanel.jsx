@@ -8,6 +8,7 @@ import ShotVideoGenerateModal from "./ShotVideoGenerateModal.jsx";
 import VideoAudioModal from "./VideoAudioModal.jsx";
 
 export default function VideoPanel({ shot, shots, scenes, scene, environment, characters, props, onPreviewImage }) {
+  const currentProjectId = useStoryboardStore((state) => state.currentProjectId);
   const generate = useStoryboardStore((state) => state.generateVideo);
   const previewPrompt = useStoryboardStore((state) => state.previewVideoPrompt);
   const refreshTask = useStoryboardStore((state) => state.refreshVideoTask);
@@ -49,7 +50,29 @@ export default function VideoPanel({ shot, shots, scenes, scene, environment, ch
             onSelect={() => asset.status === "done" && select(shot.id, asset.id)}
             onRefreshTask={() => refreshTask(shot.id, asset.id)}
             onDelete={() => remove(shot.id, asset.id)}
-            menuActions={[{ label: "音效", disabled: asset.status !== "done", onClick: () => setAudioTargetAsset(asset) }]}
+            menuActions={[
+              {
+                label: "音效",
+                disabled: asset.status !== "done",
+                onClick: () => setAudioTargetAsset(asset),
+              },
+              {
+                label: "下载",
+                disabled: asset.status !== "done" || !currentProjectId,
+                onClick: () => {
+                  if (!currentProjectId) {
+                    return;
+                  }
+
+                  const link = document.createElement("a");
+                  link.href = `/api/assets/${asset.id}/content?projectId=${encodeURIComponent(currentProjectId)}`;
+                  link.download = `${scene?.id ?? shot.sceneId}-${shot.order}.mp4`;
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                },
+              },
+            ]}
           />
         ))}
 

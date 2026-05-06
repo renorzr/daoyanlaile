@@ -17,6 +17,7 @@ export default function ShotDetail({ shot, allShots, sceneShots, onPreviewImage,
   const updateShotCharacters = useStoryboardStore((state) => state.updateShotCharacters);
   const updateShotProps = useStoryboardStore((state) => state.updateShotProps);
   const updateShotEnvironmentImages = useStoryboardStore((state) => state.updateShotEnvironmentImages);
+  const copyEnvironmentImageToShot = useStoryboardStore((state) => state.copyEnvironmentImageToShot);
   const shotIndex = sceneShots.findIndex((item) => item.id === shot.id);
 
   const scene = scenes.find((item) => item.id === shot.sceneId);
@@ -103,16 +104,27 @@ export default function ShotDetail({ shot, allShots, sceneShots, onPreviewImage,
                     subtitle={environment.name}
                     extraBadges={isDefault ? [{ label: "默认背景图", className: "bg-sky-500 text-white" }] : []}
                     deletable={false}
-                    menuActions={
-                      isApplied
+                    menuActions={[
+                      {
+                        label: "复制为分镜图",
+                        disabled: asset.status !== "done",
+                        onClick: async () => {
+                          try {
+                            await copyEnvironmentImageToShot(shot.id, asset.id);
+                          } catch (error) {
+                            window.alert(error instanceof Error ? error.message : "复制为分镜图失败");
+                          }
+                        },
+                      },
+                      ...(isApplied
                         ? [
                             {
                               label: "改用默认背景图",
                               onClick: () => updateShotEnvironmentImages(shot.id, []),
                             },
                           ]
-                        : []
-                    }
+                        : []),
+                    ]}
                   />
                 );
               })}

@@ -66,3 +66,28 @@ export async function signAssetUrl(storageKey: string, expiresIn = env.s3SignedU
     { expiresIn },
   );
 }
+
+export async function downloadAssetBuffer(storageKey: string) {
+  const client = getS3Client();
+  const response = await client.send(
+    new GetObjectCommand({
+      Bucket: env.s3Bucket,
+      Key: storageKey,
+    }),
+  );
+
+  const body = response.Body;
+  if (!body) {
+    throw new Error(`Asset body is empty: ${storageKey}`);
+  }
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of body as AsyncIterable<Uint8Array | Buffer | string>) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+
+  return {
+    buffer: Buffer.concat(chunks),
+    contentType: response.ContentType ?? "application/octet-stream",
+  };
+}

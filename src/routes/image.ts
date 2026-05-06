@@ -7,8 +7,9 @@ import { createPendingGenerationTask } from "../services/generationTask.js";
 import { buildImagePromptPreview } from "../services/imagePrompt.js";
 import { buildShotImageJobInput } from "../services/shotGeneration.js";
 import { enqueueImageTask, retryImageTask } from "../services/taskService.js";
-import { getProjectState, moveShotImageAsset, updateProjectAsset } from "../store/projectStore.js";
+import { createProjectAsset, getProjectState, moveShotImageAsset, updateProjectAsset } from "../store/projectStore.js";
 import { getTask } from "../store/taskStore.js";
+import { createId } from "../utils/ids.js";
 
 type GenerateImageBody = {
   shotId?: number;
@@ -228,6 +229,43 @@ export async function registerImageRoutes(app: FastifyInstance) {
       } catch (error) {
         return sendRouteError(reply, error);
       }
+    },
+  );
+
+  app.post<{ Querystring: ImageQuery; Params: { shotId: string }; Body: { assetId?: string } }>(
+    "/api/shots/:shotId/copy-environment-image",
+    async (request, reply) => {
+      const projectId = request.query.projectId;
+      if (!projectId) {
+        return reply.code(400).send({ error: "projectId is required" });
+      }
+
+      const shotId = Number(request.params.shotId);
+      const assetId = String(request.body?.assetId ?? "");
+      if (!Number.isFinite(shotId) || !assetId) {
+        return reply.code(400).send({ error: "shotId and assetId are required" });
+      }
+
+      const project = getProjectState(projectId);
+      const shot = project.shots.find((item) => item.id === shotId);
+      if (!shot) {
+        return reply.code(404).send({ error: "Shot not found" });
+      }
+
+      const scene = project.scenes.find((item) => item.id === shot.sceneId);
+      const environment = (project.environments ?? []).find((item) => item.id === scene?.environmentId);
+      const sourceAsset = environment?.referenceImages?.find((item) => item.id === assetId && item.status === "done" && item.storageKey);
+      if (!sourceAsset?.storageKey) {
+        return reply.code(404).send({ error: "Environment background image not found" });
+      }
+
+      const nextProject = createProjectAsset(projectId, "shot", shotId, "shot_reference", {
+        id: createId(),
+        storageKey: sourceAsset.storageKey,
+        status: "done",
+        progress: 1,
+      });
+      return reply.send(await hydrateProjectState(nextProject));
     },
   );
 }

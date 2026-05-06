@@ -6,6 +6,7 @@ import path from "node:path";
 import { startWorkers } from "./queue/index.js";
 import { registerImageRoutes } from "./routes/image.js";
 import { registerEditorRoutes } from "./routes/editor.js";
+import { registerExportRoutes } from "./routes/export.js";
 import { registerProjectRoutes } from "./routes/project.js";
 import { registerProjectsRoutes } from "./routes/projects.js";
 import { registerReferenceRoutes } from "./routes/reference.js";
@@ -30,6 +31,7 @@ export async function buildServer() {
 
   await registerImageRoutes(app);
   await registerEditorRoutes(app);
+  await registerExportRoutes(app);
   await registerProjectsRoutes(app);
   await registerProjectRoutes(app);
   await registerReferenceRoutes(app);

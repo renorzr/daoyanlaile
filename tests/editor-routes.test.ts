@@ -1329,6 +1329,76 @@ describe("editor routes", () => {
     assert.equal(targetShot.images[0].id, "move-image");
   });
 
+  it("copies an environment background image into the current shot images", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { code: "demo-copyenv", name: "Demo CopyEnv" },
+    });
+    const project = created.json();
+
+    replaceProjectStateSnapshotForTests(project.id, {
+      scriptText: "",
+      styleGuide: "",
+      environments: [
+        {
+          id: 1,
+          name: "树林",
+          desc: "树林环境",
+          lastPanoramaDescription: "",
+          panoramaImages: [],
+          selectedPanoramaImageId: undefined,
+          referenceImages: [{ id: "env-bg", storageKey: "assets/env-bg.png", status: "done", progress: 1 }],
+          selectedReferenceImageId: "env-bg",
+        },
+      ],
+      characters: [],
+      scenes: [{ id: 1, name: "树林", desc: "树林", environmentId: 1, characterIds: [], propIds: [] }],
+      props: [],
+      shots: [
+        {
+          id: 1,
+          order: 1,
+          description: "当前分镜",
+          dialogue: "",
+          camera: "",
+          referenceFrameDescription: "",
+          firstFrameDescription: "",
+          lastFrameDescription: "",
+          sceneId: 1,
+          characterIds: [],
+          propIds: [],
+          environmentImageIds: [],
+          images: [],
+          videos: [],
+          selectedReferenceImageId: undefined,
+          selectedVideoId: undefined,
+          selectedFirstFrameImageId: undefined,
+          selectedLastFrameImageId: undefined,
+          useLastFrameAsFirstFrameReference: false,
+          useFirstFrameAsLastFrameReference: false,
+          videoImageMode: "reference",
+          videoMode: "std",
+          videoDuration: "5",
+          videoAspectRatio: "16:9",
+          videoSound: "off",
+          videoPrompt: "",
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/shots/1/copy-environment-image?projectId=${project.id}`,
+      payload: { assetId: "env-bg" },
+    });
+    assert.equal(res.statusCode, 200);
+    const copiedShot = res.json().shots.find((item: any) => item.id === 1);
+    assert.equal(copiedShot.images.length, 1);
+    assert.equal(copiedShot.images[0].storageKey, "assets/env-bg.png");
+    assert.equal(copiedShot.images[0].status, "done");
+  });
+
   it("includes environment background references in panorama prompt preview", async () => {
     const created = await app.inject({
       method: "POST",
