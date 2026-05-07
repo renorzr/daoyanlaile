@@ -2,7 +2,9 @@
 
 一个本地运行的 AI 短剧制作工具，包含剧本解析、实体设定、参考图生成、按场景分镜拆解、分镜三图生成和视频生成。
 
-[![导演来了演示视频](docs/demo-cover.jpg)](https://www.bilibili.com/video/BV1mcRtBZEGx)
+<a href="https://www.bilibili.com/video/BV1mcRtBZEGx" target="_blank" rel="noopener noreferrer">
+  <img src="docs/demo-cover.jpg" alt="导演来了演示视频" />
+</a>
 
 ## 核心能力
 
